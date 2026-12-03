@@ -240,12 +240,6 @@ fun OnboardingScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = c.danger
                         )
-                    } else {
-                        Text(
-                            text = "100% local-first · No cloud · No accounts · 365-day protocol.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = c.textMuted
-                        )
                     }
                 }
             }
@@ -266,6 +260,13 @@ fun OnboardingScreen(
                             }
                             withContext(Dispatchers.IO) {
                                 container.userRepo.completeOnboarding(trimmed, savedPfp)
+                                runCatching {
+                                    if (container.cloudRepo.isSignedIn) {
+                                        container.cloudRepo.updateProfile(
+                                            trimmed, pickedPhotoUri, removePhoto = false
+                                        )
+                                    }
+                                }
                                 container.dayEvaluator.catchUp()
                                 val prefs = container.prefsRepo.getSnapshot()
                                 NotificationScheduler.sync(context, prefs)

@@ -58,6 +58,7 @@ class PrefsRepository(private val context: Context) {
         val LAST_EVALUATED_DATE = stringPreferencesKey("lastEvaluatedDate")
         val MISS2_ARMED = booleanPreferencesKey("miss2Armed")
         val LAST_MISS_ALERT_DATE = stringPreferencesKey("lastMissAlertDate")
+        val CLOUD_PROFILE_PUBLISHED_UID = stringPreferencesKey("cloudProfilePublishedUid")
     }
 
     val prefsFlow: Flow<AccendPrefs> = context.accendDataStore.data.map { p ->
@@ -88,6 +89,14 @@ class PrefsRepository(private val context: Context) {
 
     suspend fun setOnboarded(value: Boolean) {
         context.accendDataStore.edit { it[Keys.ONBOARDED] = value }
+    }
+
+    /** UID whose local profile has already been published to Firestore. */
+    suspend fun cloudProfilePublishedUid(): String? =
+        context.accendDataStore.data.map { it[Keys.CLOUD_PROFILE_PUBLISHED_UID] }.first()
+
+    suspend fun markCloudProfilePublished(uid: String) {
+        context.accendDataStore.edit { it[Keys.CLOUD_PROFILE_PUBLISHED_UID] = uid }
     }
 
     suspend fun clearAll() {

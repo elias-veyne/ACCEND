@@ -124,6 +124,7 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
                 container.dayEvaluator.catchUp(now)
                 NotificationScheduler.sync(getApplication(), prefs)
             }
+            container.cloudRepo.flushPendingExp()
         }
     }
 
@@ -207,10 +208,24 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 container.cloudRepo.ensureUserDocument()
+                val uid = container.cloudRepo.currentUid
+                if (uid != null && container.prefsRepo.getSnapshot().onboarded &&
+                    container.prefsRepo.cloudProfilePublishedUid() != uid
+                ) {
+                    val user = container.userRepo.getUser()
+                    if (user != null) {
+                        val localPhoto = user.pfpUri?.takeIf { it.isNotBlank() }
+                        val filePhoto = localPhoto?.let { Uri.parse(it) }
+                            ?.takeIf { it.scheme == "file" }
+                        container.cloudRepo.updateProfile(user.name, filePhoto, removePhoto = false)
+                        container.prefsRepo.markCloudProfilePublished(uid)
+                    }
+                }
                 container.cloudRepo.fullSync()
                 // Rebuild today's completion state from the freshly pulled Room rows.
                 container.dayEvaluator.catchUp(_today.value)
                 container.dayEvaluator.recomputeDay(_today.value, finalized = false)
+                container.cloudRepo.flushPendingExp()
             }
         }
     }

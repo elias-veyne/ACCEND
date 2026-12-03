@@ -1,5 +1,7 @@
 package com.accend.app.data.cloud
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import com.accend.app.data.db.AccendDatabase
@@ -18,10 +20,13 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.FirebaseStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +37,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** EXP thresholds used across the app, the leaderboard and the Home HUD. */
 object LevelCalculator {
@@ -67,13 +73,19 @@ data class RemoteProfile(
  *   users/{uid}/logs/{yyyy-MM-dd}   -> exercise / nutrition / mind / money snapshots
  */
 class CloudRepository(
+    private val context: Context,
     private val db: AccendDatabase,
     private val seedRepo: SeedRepository
 ) {
 
     companion object {
         private const val TAG = "CloudRepository"
+        private const val PENDING_EXP_PREFS = "accend_pending_exp"
+        private const val PENDING_EXP_PREFIX = "pending:"
     }
+
+    private val pendingExpPrefs: SharedPreferences
+        get() = context.getSharedPreferences(PENDING_EXP_PREFS, Context.MODE_PRIVATE)
 
     private val auth = FirebaseAuth.getInstance()
     private val firestore = FirebaseFirestore.getInstance()
@@ -136,6 +148,7 @@ class CloudRepository(
 
     suspend fun signOut() {
         auth.signOut()
+        pendingExpPrefs.edit().clear().apply()
     }
 
     /** Creates the user document on first login and keeps profile/token fresh afterwards. */
@@ -191,13 +204,14 @@ class CloudRepository(
                 update["photoUrl"] = url
                 Log.d(TAG, "Avatar uploaded: $url")
             }.onFailure { error ->
-                // Keep the current Auth photo when Storage rejects the upload.
-                Log.e(TAG, "Avatar upload failed; keeping Auth photo", error)
-                auth.currentUser?.photoUrl?.let { update["photoUrl"] = it.toString() }
+                // Leave photoUrl untouched if Storage rejects the upload.
+                Log.e(TAG, "Avatar upload failed; keeping existing profile photo", error)
             }
         }
         update["updatedAt"] = FieldValue.serverTimestamp()
-        runCatching { users.document(uid).update(update).await() }
+        runCatching {
+            users.document(uid).set(update, SetOptions.merge()).await()
+        }.onFailure { error -> Log.e(TAG, "Failed to publish profile for $uid", error) }
     }
 
     /** Removes the account, all log subcollections, its stored avatar and the Auth user. */
@@ -221,19 +235,42 @@ class CloudRepository(
             FirebaseStorage.getInstance().reference.child("profile_images/$uid.jpg").delete().await()
         }
         user.delete().await()
+        pendingExpPrefs.edit().clear().apply()
     }
 
     /**
      * Idempotent EXP grant: the event document key is deterministic for repeatable tasks, so
-     * re-ticking a restored checkbox after reinstall cannot award EXP twice.
+     * re-ticking a restored checkbox after reinstall cannot award EXP twice. Failed grants are
+     * queued locally and retried by [flushPendingExp].
      */
-    suspend fun awardExp(amount: Int, eventKey: String) {
-        val uid = currentUid ?: return
-        if (amount <= 0 || eventKey.isBlank()) return
-        runCatching {
+    suspend fun awardExp(amount: Int, eventKey: String): Boolean {
+        val awarded = awardExpOnce(amount, eventKey)
+        if (awarded) flushPendingExp()
+        return awarded
+    }
+
+    /** Retries queued EXP grants; deterministic event keys make every retry safe. */
+    suspend fun flushPendingExp() {
+        if (currentUid == null) return
+        val pending = pendingExpPrefs.all
+            .filterKeys { it.startsWith(PENDING_EXP_PREFIX) }
+            .mapNotNull { (key, value) ->
+                (value as? Int)?.let { key.removePrefix(PENDING_EXP_PREFIX) to it }
+            }
+        for ((eventKey, amount) in pending) {
+            if (awardExpOnce(amount, eventKey)) {
+                pendingExpPrefs.edit().remove(PENDING_EXP_PREFIX + eventKey).apply()
+            }
+        }
+    }
+
+    private suspend fun awardExpOnce(amount: Int, eventKey: String): Boolean {
+        val uid = currentUid ?: return true
+        if (amount <= 0 || eventKey.isBlank()) return true
+        return try {
             firestore.runTransaction { tx ->
                 val eventRef = users.document(uid).collection("exp_events").document(eventKey)
-                if (tx.get(eventRef).exists()) return@runTransaction null
+                if (tx.get(eventRef).exists()) return@runTransaction true
                 val ref = users.document(uid)
                 val snap = tx.get(ref)
                 val current = (snap.get("exp") as? Number)?.toLong() ?: LevelCalculator.INITIAL_EXP
@@ -245,9 +282,24 @@ class CloudRepository(
                     ref,
                     mapOf("exp" to current + amount, "updatedAt" to FieldValue.serverTimestamp())
                 )
-                null
+                true
             }.await()
-        }.onFailure { Log.e(TAG, "Failed to award EXP for $eventKey", it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: FirebaseFirestoreException) {
+            if (error.code == FirebaseFirestoreException.Code.ALREADY_EXISTS) {
+                Log.d(TAG, "EXP event already exists: $eventKey")
+                true
+            } else {
+                Log.e(TAG, "Failed to award EXP for $eventKey (code=${error.code})", error)
+                pendingExpPrefs.edit().putInt(PENDING_EXP_PREFIX + eventKey, amount).apply()
+                false
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to award EXP for $eventKey", error)
+            pendingExpPrefs.edit().putInt(PENDING_EXP_PREFIX + eventKey, amount).apply()
+            false
+        }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -341,7 +393,9 @@ class CloudRepository(
 
     suspend fun pushDayIfSignedIn(date: String) {
         val uid = currentUid ?: return
-        runCatching { pushDay(uid, date) }
+        withTimeoutOrNull(10_000L) {
+            runCatching { pushDay(uid, date) }
+        }
     }
 
     private suspend fun pushDay(uid: String, date: String) {

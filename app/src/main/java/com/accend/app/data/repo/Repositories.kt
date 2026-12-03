@@ -154,8 +154,8 @@ class DisciplineRepository(
             )
         )
         evaluator.recomputeDay(date, finalized = date < AccendDate.today())
-        cloudRepo.pushDayIfSignedIn(iso)
         if (newDone) cloudRepo.awardExp(25, "ex-$iso-${exercise.id}")
+        cloudRepo.pushDayIfSignedIn(iso)
     }
 
     suspend fun updateNutrition(date: AccendDate, transform: (NutritionLogEntity) -> NutritionLogEntity) {
@@ -163,8 +163,8 @@ class DisciplineRepository(
         val current = db.nutritionDao().forDateOnce(iso) ?: NutritionLogEntity(date = iso)
         db.nutritionDao().upsert(transform(current))
         evaluator.recomputeDay(date, finalized = date < AccendDate.today())
-        cloudRepo.pushDayIfSignedIn(iso)
         cloudRepo.awardExp(5, "nut-$iso")
+        cloudRepo.pushDayIfSignedIn(iso)
     }
 
     suspend fun saveScreenTime(date: AccendDate, minutes: Int) {
@@ -204,8 +204,8 @@ class DisciplineRepository(
             )
         )
         evaluator.recomputeDay(date, finalized = date < AccendDate.today())
-        cloudRepo.pushDayIfSignedIn(date.toIsoString())
         cloudRepo.awardExp(40, "med-${System.currentTimeMillis()}")
+        cloudRepo.pushDayIfSignedIn(date.toIsoString())
     }
 
     suspend fun logDeepWork(date: AccendDate, minutes: Int, completed: Boolean) {
@@ -218,8 +218,8 @@ class DisciplineRepository(
             )
         )
         evaluator.recomputeDay(date, finalized = date < AccendDate.today())
-        cloudRepo.pushDayIfSignedIn(date.toIsoString())
         if (completed) cloudRepo.awardExp(50, "deep-${System.currentTimeMillis()}")
+        cloudRepo.pushDayIfSignedIn(date.toIsoString())
     }
 
     suspend fun levelUpExercise(exerciseId: Long, today: AccendDate = AccendDate.today()) {
@@ -333,8 +333,8 @@ class MoneyRepository(
 
     suspend fun insertTransaction(tx: MoneyTransactionEntity): Long {
         val id = db.moneyDao().insert(tx)
-        cloudRepo.pushDayIfSignedIn(tx.date)
         cloudRepo.awardExp(10, "tx-${UUID.randomUUID()}")
+        cloudRepo.pushDayIfSignedIn(tx.date)
         return id
     }
 
@@ -383,8 +383,8 @@ class MoneyRepository(
                 tag = tag.trim().ifEmpty { "General" }
             )
         )
-        cloudRepo.pushDayIfSignedIn(date.toIsoString())
         cloudRepo.awardExp(20, "skill-${UUID.randomUUID()}")
+        cloudRepo.pushDayIfSignedIn(date.toIsoString())
     }
 
     suspend fun deleteSkillLog(log: SkillLogEntity) = db.skillDao().delete(log)
