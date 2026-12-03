@@ -1,5 +1,6 @@
 package com.accend.app.ui.leaderboard
 
+import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +40,7 @@ import com.accend.app.data.cloud.LevelCalculator
 import com.accend.app.ui.theme.AccendPalette
 import com.accend.app.ui.theme.AccendThemeTokens
 import com.accend.app.ui.theme.MonoFontFamily
+import java.nio.ByteBuffer
 
 data class LeaderboardUiState(
     val entries: List<LeaderboardEntry> = emptyList(),
@@ -170,7 +173,13 @@ fun LeaderboardScreen(
 
 @Composable
 private fun OperatorAvatar(entry: LeaderboardEntry, size: androidx.compose.ui.unit.Dp) {
-    if (entry.photoUrl.isNullOrBlank()) {
+    val thumbModel = remember(entry.uid, entry.photoB64) {
+        val b64 = entry.photoB64
+        if (b64.isNullOrBlank()) null
+        else runCatching { ByteBuffer.wrap(Base64.decode(b64, Base64.DEFAULT)) }.getOrNull()
+    }
+    val model: Any? = thumbModel ?: entry.photoUrl?.takeIf { it.isNotBlank() }
+    if (model == null) {
         Box(
             modifier = Modifier
                 .size(size)
@@ -187,7 +196,7 @@ private fun OperatorAvatar(entry: LeaderboardEntry, size: androidx.compose.ui.un
         }
     } else {
         AsyncImage(
-            model = entry.photoUrl,
+            model = model,
             contentDescription = entry.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier

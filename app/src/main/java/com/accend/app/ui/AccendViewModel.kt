@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -159,8 +160,11 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
                     cloudSynced = true
                     val restored = if (profile != null) {
                         withContext(Dispatchers.IO) {
+                            val localPhoto = ImageUtils.decodeBase64ToProfilePhoto(
+                                getApplication(), profile.photoB64
+                            ) ?: profile.photoUrl
                             container.userRepo.restoreCloudIdentity(
-                                profile.name, profile.photoUrl, profile.joinedDate
+                                profile.name, localPhoto, profile.joinedDate
                             )
                             container.dayEvaluator.catchUp(_today.value)
                             container.dayEvaluator.recomputeDay(_today.value, finalized = false)
@@ -188,7 +192,10 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun restoreIdentityIfSignedIn(): Boolean {
         val profile = container.cloudRepo.fetchRemoteProfile() ?: return false
         withContext(Dispatchers.IO) {
-            container.userRepo.restoreCloudIdentity(profile.name, profile.photoUrl, profile.joinedDate)
+            val localPhoto = ImageUtils.decodeBase64ToProfilePhoto(
+                getApplication(), profile.photoB64
+            ) ?: profile.photoUrl
+            container.userRepo.restoreCloudIdentity(profile.name, localPhoto, profile.joinedDate)
             container.dayEvaluator.catchUp()
         }
         return true
@@ -210,13 +217,17 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
                 container.cloudRepo.ensureUserDocument()
                 val uid = container.cloudRepo.currentUid
                 if (uid != null && container.prefsRepo.getSnapshot().onboarded &&
-                    container.prefsRepo.cloudProfilePublishedUid() != uid
+                    !container.prefsRepo.isCloudProfilePublished(uid)
                 ) {
                     val user = container.userRepo.getUser()
                     if (user != null) {
                         val localPhoto = user.pfpUri?.takeIf { it.isNotBlank() }
                         val filePhoto = localPhoto?.let { Uri.parse(it) }
-                            ?.takeIf { it.scheme == "file" }
+                            ?.takeIf { uri ->
+                                uri.scheme == "file" &&
+                                    uri.path?.let { path -> File(path).exists() } == true
+                            }
+                            ?.toString()
                         container.cloudRepo.updateProfile(user.name, filePhoto, removePhoto = false)
                         container.prefsRepo.markCloudProfilePublished(uid)
                     }
@@ -836,7 +847,7 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
                 else -> current.pfpUri
             }
             container.userRepo.updateProfile(name, finalUri)
-            container.cloudRepo.updateProfile(name, newPhotoUri, removePhoto)
+            container.cloudRepo.updateProfile(name, finalUri, removePhoto)
         }
     }
 

@@ -263,7 +263,7 @@ fun OnboardingScreen(
                                 runCatching {
                                     if (container.cloudRepo.isSignedIn) {
                                         container.cloudRepo.updateProfile(
-                                            trimmed, pickedPhotoUri, removePhoto = false
+                                            trimmed, savedPfp, removePhoto = false
                                         )
                                     }
                                 }

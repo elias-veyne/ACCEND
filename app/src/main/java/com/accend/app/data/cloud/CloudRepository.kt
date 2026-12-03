@@ -2,7 +2,6 @@ package com.accend.app.data.cloud
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.util.Log
 import com.accend.app.data.db.AccendDatabase
 import com.accend.app.data.db.DeepWorkLogEntity
@@ -14,6 +13,7 @@ import com.accend.app.data.db.ReadingLogEntity
 import com.accend.app.data.db.ScreenTimeLogEntity
 import com.accend.app.data.repo.SeedRepository
 import com.accend.app.util.AccendDate
+import com.accend.app.util.ImageUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -25,7 +25,6 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessaging
-import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -52,6 +51,7 @@ object LevelCalculator {
 data class LeaderboardEntry(
     val uid: String = "",
     val name: String = "",
+    val photoB64: String? = null,
     val photoUrl: String? = null,
     val exp: Long = 0,
     val rank: Int = 0
@@ -60,6 +60,7 @@ data class LeaderboardEntry(
 /** Profile stored in Firestore — the authoritative identity, independent of Firebase Auth. */
 data class RemoteProfile(
     val name: String,
+    val photoB64: String?,
     val photoUrl: String?,
     val joinedDate: String?,
     val exists: Boolean
@@ -69,7 +70,7 @@ data class RemoteProfile(
  * Single gateway to Firebase Auth, Firestore and FCM.
  *
  * Firestore layout:
- *   users/{uid}                     -> name, displayName, photoUrl, exp, fcmToken, joinedDate
+ *   users/{uid}                     -> name, displayName, photoB64, photoUrl, exp, fcmToken, joinedDate
  *   users/{uid}/logs/{yyyy-MM-dd}   -> exercise / nutrition / mind / money snapshots
  */
 class CloudRepository(
@@ -140,6 +141,7 @@ class CloudRepository(
         fun field(key: String): String? = (raw?.get(key) as? String)?.takeIf { it.isNotBlank() }
         return RemoteProfile(
             name = field("name") ?: field("displayName") ?: authName ?: "Operator",
+            photoB64 = field("photoB64"),
             photoUrl = field("photoUrl"),
             joinedDate = field("joinedDate"),
             exists = true
@@ -188,25 +190,19 @@ class CloudRepository(
     }
 
     /** Publishes the in-app profile so the leaderboard uses it instead of the Auth profile. */
-    suspend fun updateProfile(name: String, newPhotoUri: Uri?, removePhoto: Boolean) {
+    suspend fun updateProfile(name: String, localPhotoUri: String?, removePhoto: Boolean) {
         val uid = currentUid ?: return
         val cleanName = name.trim().ifBlank { "Operator" }
         val update = HashMap<String, Any>()
         update["name"] = cleanName
         update["displayName"] = cleanName
         if (removePhoto) {
+            update["photoB64"] = ""
             update["photoUrl"] = ""
-        } else if (newPhotoUri != null) {
-            val imageRef = FirebaseStorage.getInstance().reference.child("profile_images/$uid.jpg")
-            runCatching {
-                imageRef.putFile(newPhotoUri).await()
-                val url = imageRef.downloadUrl.await().toString()
-                update["photoUrl"] = url
-                Log.d(TAG, "Avatar uploaded: $url")
-            }.onFailure { error ->
-                // Leave photoUrl untouched if Storage rejects the upload.
-                Log.e(TAG, "Avatar upload failed; keeping existing profile photo", error)
-            }
+        } else if (!localPhotoUri.isNullOrBlank()) {
+            update["photoB64"] = ImageUtils.encodeProfileThumbBase64(localPhotoUri) ?: ""
+            // Clear the Auth photo so it can never be used as a leaderboard fallback.
+            update["photoUrl"] = ""
         }
         update["updatedAt"] = FieldValue.serverTimestamp()
         runCatching {
@@ -214,7 +210,7 @@ class CloudRepository(
         }.onFailure { error -> Log.e(TAG, "Failed to publish profile for $uid", error) }
     }
 
-    /** Removes the account, all log subcollections, its stored avatar and the Auth user. */
+    /** Removes the account, all log subcollections and the Auth user. */
     suspend fun deleteAccount(idToken: String?) {
         val user = auth.currentUser ?: return
         if (!idToken.isNullOrBlank()) {
@@ -231,9 +227,6 @@ class CloudRepository(
             }
         }
         users.document(uid).delete().await()
-        runCatching {
-            FirebaseStorage.getInstance().reference.child("profile_images/$uid.jpg").delete().await()
-        }
         user.delete().await()
         pendingExpPrefs.edit().clear().apply()
     }
@@ -327,6 +320,7 @@ class CloudRepository(
             return LeaderboardEntry(
                 uid = doc.id,
                 name = field("name") ?: field("displayName") ?: "OPERATOR",
+                photoB64 = field("photoB64"),
                 photoUrl = field("photoUrl"),
                 exp = (rawExp as? Number)?.toLong() ?: 0L,
                 rank = index + 1

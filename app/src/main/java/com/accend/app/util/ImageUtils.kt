@@ -10,6 +10,8 @@ import java.io.File
 import java.io.FileOutputStream
 
 object ImageUtils {
+    private const val MAX_PROFILE_THUMB_BYTES = 150 * 1024
+
     /**
      * Center-crops the picked image to a 512x512 square JPEG in app filesDir
      * and returns its file:// URI string. Deletes any old file first.
@@ -45,18 +47,29 @@ object ImageUtils {
             ?.forEach { it.delete() }
     }
 
+    /** 192x192 JPEG thumbnail encoded for the Firestore user doc, capped at 150 KB. */
     fun encodeProfileThumbBase64(pfpUri: String?): String? {
         if (pfpUri.isNullOrBlank()) return null
         return runCatching {
             val file = File(Uri.parse(pfpUri).path ?: return null)
             if (!file.exists()) return null
             val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return null
-            val scaled = Bitmap.createScaledBitmap(bmp, 256, 256, true)
-            val baos = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            val scaled = Bitmap.createScaledBitmap(bmp, 192, 192, true)
+            var encoded: String? = null
+            var quality = 80
+            while (quality >= 10) {
+                val baos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                val candidate = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                if (candidate.length <= MAX_PROFILE_THUMB_BYTES) {
+                    encoded = candidate
+                    break
+                }
+                quality -= 5
+            }
             if (scaled !== bmp) scaled.recycle()
             bmp.recycle()
-            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            encoded
         }.getOrNull()
     }
 
