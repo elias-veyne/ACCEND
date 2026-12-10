@@ -19,42 +19,11 @@
 
 ## What is ACCEND?
 
-ACCEND turns self-improvement into a daily system. Instead of vague goals, it gives you a
-repeatable operating loop across three fronts:
+ACCEND is my time pass projects 😑, it was made for me to track my stuffs and March Towards ma goals. sure you can try it.
 
-- **Physical** — train, track, and progress without losing momentum.
-- **Mental** — build focus and consistency through small, deliberate daily actions.
-- **Financial** — grow your skill and runway with intention.
+ Features
+ACCEND will have rolling releases if I want. meaning new features will be added surely sooner or later, but core features are " Download the app and get to know!!"
 
-Every completed protocol awards EXP. Your level, total EXP and global rank are synchronized
-through Firebase, so a reinstall never costs you your history.
-
-## Features
-
-- **Google Sign-In** via Android Credential Manager + Firebase Auth. On re-login the app restores
-  your custom name and profile picture from `users/{uid}` in Firestore and skips Onboarding —
-  Auth profile details never overwrite your in-app identity.
-- **Cloud sync** — every Exercise / Nutrition / Mind / Money log is written locally with Room
-  and pushed to `users/{uid}/logs/{yyyy-MM-dd}` in Firestore. On login the last 30 days are
-  pulled back down and merged with local data (the workout program is seeded first so today's
-  checkboxes restore correctly). Empty local snapshots never overwrite remote logs.
-- **Idempotent EXP** — each grant is recorded in `users/{uid}/exp_events` with a deterministic
-  key, so re-ticking a restored task after reinstall cannot duplicate EXP.
-- **Radar charts** use a fixed 1,000-volume-point scale instead of relative scaling.
-- **Profile photos** are uploaded to Firebase Storage so the leaderboard shows your in-app avatar
-  on every device.
-- **Delete Account** (Settings → Danger Zone) removes the Firestore user document and all log
-  subcollections, the stored avatar, the Firebase Auth account and all local Room/DataStore data
-  after a re-authentication confirmation.
-- **EXP & levels** — completing protocols grants EXP (500 EXP per level). The Home screen shows
-  your level, total EXP and progress to the next level.
-- **Global leaderboard** — live Firestore query, top 50 operators by EXP, with profile pictures
-  and podium treatment matching the tactical UI.
-- **Push notifications** — Firebase Cloud Messaging device tokens are saved to the user document;
-  `AccendMessagingService` displays incoming alerts and refreshes tokens.
-- **Adaptive launcher icon** generated from the ACCEND emblem.
-- All of the original local-first features: Daily Work checklists, Analysis charts, Money ledger,
-  Settings, timers, reminders and telemetry export/import.
 
 ## Tech stack
 
@@ -75,11 +44,6 @@ through Firebase, so a reinstall never costs you your history.
 `accend-4ec40` Firebase project and contains the `com.accend.app` Android client plus the web
 OAuth client used by Google Sign-In (`default_web_client_id`).
 
-When adding a new signing certificate (for example a new upload keystore), register its SHA-1
-fingerprint in Firebase Console → Project settings → Your apps → **com.accend.app**, otherwise
-Google Sign-In will be rejected by Google. Firestore security rules must allow authenticated
-users to read/write their own `users/{uid}` document and `users/{uid}/logs/**` subcollection.
-
 ## Download the APK
 
 The latest Android APK is published on the **[Releases](../../releases)** tab:
@@ -89,11 +53,6 @@ The latest Android APK is published on the **[Releases](../../releases)** tab:
 3. Transfer it to your Android device and open the file.
 4. When prompted, allow installation from this source (Android blocks unknown sources by
    default), then install and launch ACCEND.
-
-> Every push to `main` triggers the [build workflow](../../actions/workflows/build.yml). When it
-> completes successfully, the APK is attached to the release for that version.
-
-## Build from source
 
 Requirements: JDK 17 and Android SDK 35.
 
