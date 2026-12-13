@@ -83,6 +83,10 @@ data class DayCompletionBreakdown(
     val pendingCount: Int
         get() = (totalItems - totalDone).coerceAtLeast(0)
 
+    /** A day with no active exercises is a rest day: no physical protocols are scheduled. */
+    val isRestDay: Boolean
+        get() = physicalTotal == 0
+
     val percent: Int
         get() = if (totalItems <= 0) 0 else ((100.0 * totalDone) / totalItems).roundToInt().coerceIn(0, 100)
 }
@@ -129,11 +133,16 @@ data class StreakResult(
 )
 
 object StreakCalculator {
+    /**
+     * [restDates] (ISO) are neutral: a rest day neither extends nor breaks a streak and
+     * never counts as a miss. Callers pass the dates with no active exercises scheduled.
+     */
     fun calculate(
         joinedDate: AccendDate,
         today: AccendDate,
         doneDates: Set<String>,
-        graceDays: Int = AppConfig.STREAK_GRACE_DAYS
+        graceDays: Int = AppConfig.STREAK_GRACE_DAYS,
+        restDates: Set<String> = emptySet()
     ): StreakResult {
         if (today < joinedDate) return StreakResult(0, 0)
 
@@ -141,9 +150,12 @@ object StreakCalculator {
         var missesInRow = 0
         var cursor = today.minusDays(1)
         while (cursor >= joinedDate) {
-            if (cursor.toIsoString() in doneDates) {
+            val iso = cursor.toIsoString()
+            if (iso in doneDates) {
                 current++
                 missesInRow = 0
+            } else if (iso in restDates) {
+                // Rest day: skip without counting a miss or resetting the run.
             } else {
                 missesInRow++
                 if (missesInRow > graceDays) break
@@ -157,10 +169,13 @@ object StreakCalculator {
         var runMisses = 0
         val allDates = AccendDate.dateRange(joinedDate, today)
         for (d in allDates) {
-            if (d.toIsoString() in doneDates) {
+            val iso = d.toIsoString()
+            if (iso in doneDates) {
                 run++
                 runMisses = 0
                 if (run > best) best = run
+            } else if (iso in restDates) {
+                // Rest day: neutral, the run survives untouched.
             } else if (d < today) {
                 runMisses++
                 if (runMisses > graceDays) {
@@ -308,9 +323,10 @@ object ProgressionRules {
             if (!hasNewerDone) return false
         }
 
-        // Gather scheduled occurrences for exercise.dayOfWeek
+        // Gather scheduled occurrences for exercise.dayOfWeek, honoring the plan window:
+        // only dates where this exercise was actually part of the plan count.
         val occurrences = AccendDate.dateRange(effectiveStart, today)
-            .filter { it.weekdaySundayOne == exercise.dayOfWeek }
+            .filter { it.weekdaySundayOne == exercise.dayOfWeek && exercise.isActiveOn(it.toIsoString()) }
             .reversed()
 
         var consecutive = 0
@@ -336,7 +352,7 @@ class DayEvaluator(
     suspend fun recomputeDay(date: AccendDate, finalized: Boolean): DayLogEntity {
         val iso = date.toIsoString()
         val prefs = prefsRepo.getSnapshot()
-        val exercises = db.exerciseDao().forDayOnce(date.weekdaySundayOne)
+        val exercises = db.exerciseDao().activeOn(date.weekdaySundayOne, iso)
         val exLogs = db.exerciseLogDao().forDateOnce(iso)
         val nutrition = db.nutritionDao().forDateOnce(iso)
         val meditations = db.mindDao().meditationForDateOnce(iso)
@@ -360,7 +376,8 @@ class DayEvaluator(
             id = existing?.id ?: 0,
             date = iso,
             completionPercent = breakdown.percent,
-            missedFlag = finalized && breakdown.percent == 0,
+            // A rest day (no active exercises) is never a miss, even at 0%.
+            missedFlag = finalized && breakdown.percent == 0 && !breakdown.isRestDay,
             finalized = finalized
         )
         db.dayLogDao().upsert(entity)

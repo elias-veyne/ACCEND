@@ -1,6 +1,7 @@
 package com.accend.app.data.repo
 
 import androidx.room.withTransaction
+import com.accend.app.AppConfig
 import com.accend.app.data.cloud.CloudRepository
 import com.accend.app.data.db.AccendDatabase
 import com.accend.app.data.db.DeepWorkLogEntity
@@ -10,12 +11,14 @@ import com.accend.app.data.db.ExerciseProgressionEntity
 import com.accend.app.data.db.HeightLogEntity
 import com.accend.app.data.db.MeditationLogEntity
 import com.accend.app.data.db.MoneyTransactionEntity
+import com.accend.app.data.db.MuscleGroup
 import com.accend.app.data.db.NutritionLogEntity
 import com.accend.app.data.db.ProgressionLevel
 import com.accend.app.data.db.ReadingLogEntity
 import com.accend.app.data.db.SavingsMoveEntity
 import com.accend.app.data.db.ScreenTimeLogEntity
 import com.accend.app.data.db.SkillLogEntity
+import com.accend.app.data.db.TargetUnit
 import com.accend.app.data.db.UserEntity
 import com.accend.app.data.db.WeightLogEntity
 import com.accend.app.data.prefs.PrefsRepository
@@ -29,15 +32,30 @@ import kotlinx.coroutines.flow.combine
 import java.util.UUID
 import kotlin.math.max
 
-class SeedRepository(private val db: AccendDatabase) {
+class SeedRepository(
+    private val db: AccendDatabase,
+    private val prefsRepo: PrefsRepository
+) {
+    /**
+     * Seeds the default plan exactly once per install. The planSeeded pref is set when the
+     * table already has rows on first launch after the v1.2.0 update, right after seeding,
+     * and after restoring a cloud plan — never re-seeds just because the table is empty
+     * (e.g. after the user hard-deletes every custom exercise).
+     */
     suspend fun seedIfEmpty(joinedDate: String = AccendDate.today().toIsoString()) {
+        if (prefsRepo.getSnapshot().planSeeded) return
         db.withTransaction {
-            if (db.exerciseDao().count() > 0) return@withTransaction
+            if (db.exerciseDao().count() > 0) {
+                prefsRepo.setPlanSeeded(true)
+                return@withTransaction
+            }
             insertDefaultExercises(joinedDate)
+            prefsRepo.setPlanSeeded(true)
         }
     }
 
     suspend fun insertDefaultExercises(joinedDate: String) {
+        val expBySpec = SeedData.defaultExpRewards()
         SeedData.weeklyProgram.forEach { spec ->
             val levels = SeedData.buildLevelsFor(spec)
             val firstLevel = levels.first()
@@ -52,7 +70,11 @@ class SeedRepository(private val db: AccendDatabase) {
                     orderInDay = spec.orderInDay,
                     dayOfWeek = spec.dayOfWeek,
                     levelSince = joinedDate,
-                    suggestionSnoozedOn = null
+                    suggestionSnoozedOn = null,
+                    expReward = expBySpec[spec] ?: 0,
+                    createdOn = joinedDate,
+                    archivedOn = null,
+                    isCustom = false
                 )
             )
             db.exerciseDao().upsertProgression(
@@ -88,6 +110,7 @@ class UserRepository(
             )
             if (db.exerciseDao().count() == 0) {
                 seedRepo.insertDefaultExercises(todayIso)
+                prefsRepo.setPlanSeeded(true)
             }
         }
         prefsRepo.setOnboarded(true)
@@ -119,9 +142,9 @@ class UserRepository(
 class DisciplineRepository(
     private val db: AccendDatabase,
     private val evaluator: DayEvaluator,
-    private val cloudRepo: CloudRepository
+    private val cloudRepo: CloudRepository,
+    private val seedRepo: SeedRepository
 ) {
-    fun exercisesForDay(dow: Int) = db.exerciseDao().forDay(dow)
     fun allExercises() = db.exerciseDao().all()
     fun allProgressions() = db.exerciseDao().allProgressions()
     fun exerciseLogsForDate(date: String) = db.exerciseLogDao().forDate(date)
@@ -154,7 +177,11 @@ class DisciplineRepository(
             )
         )
         evaluator.recomputeDay(date, finalized = date < AccendDate.today())
-        if (newDone) cloudRepo.awardExp(25, "ex-$iso-${exercise.id}")
+        // Custom plans: award this exercise's EXP share (same deterministic key, so
+        // re-ticking or editing the plan afterwards can never pay twice).
+        if (newDone && exercise.expReward > 0) {
+            cloudRepo.awardExp(exercise.expReward, "ex-$iso-${exercise.id}")
+        }
         cloudRepo.pushDayIfSignedIn(iso)
     }
 
@@ -263,9 +290,161 @@ class DisciplineRepository(
         db.exerciseDao().upsert(exercise.copy(suggestionSnoozedOn = today.toIsoString()))
     }
 
+    // --- Custom training plan -------------------------------------------------
+    // All plan changes apply from today forward (createdOn/archivedOn = today) and are
+    // published to the cloud plan doc after every edit.
+
+    private suspend fun afterPlanChange(today: AccendDate) {
+        evaluator.recomputeDay(today, finalized = false)
+        cloudRepo.savePlanToCloud()
+    }
+
+    /** Archives an exercise with logs (history preserved) or hard-deletes one with zero logs. */
+    suspend fun archiveOrDeleteExercise(exerciseId: Long, today: AccendDate = AccendDate.today()) {
+        val exercise = db.exerciseDao().getById(exerciseId) ?: return
+        val iso = today.toIsoString()
+        if (db.exerciseLogDao().countForExercise(exerciseId) > 0) {
+            db.exerciseDao().upsert(exercise.copy(archivedOn = iso))
+        } else {
+            db.exerciseDao().deleteById(exerciseId)
+        }
+        afterPlanChange(today)
+    }
+
+    /**
+     * Creates one exercise row per selected day (each with its own ladder copy). The EXP
+     * share is clamped to each day's remaining pool (an exercise added to a full pool gets
+     * 0 EXP — practice only) and days already at the active-exercise cap are skipped.
+     */
+    suspend fun addPlanExercise(
+        name: String,
+        muscleGroup: MuscleGroup,
+        unit: TargetUnit,
+        sets: Int,
+        targetReps: Int,
+        days: List<Int>,
+        expReward: Int,
+        isCustom: Boolean,
+        levels: List<ProgressionLevel>,
+        today: AccendDate = AccendDate.today()
+    ) {
+        val iso = today.toIsoString()
+        val safeLevels = levels.ifEmpty { listOf(ProgressionLevel(name, sets.coerceIn(1, 10), targetReps)) }
+        val first = safeLevels.first()
+        db.withTransaction {
+            days.distinct().sorted().forEach { dow ->
+                val active = db.exerciseDao().activeOn(dow, iso)
+                if (active.size >= AppConfig.MAX_ACTIVE_EXERCISES_PER_DAY) return@forEach
+                val remaining = (AppConfig.DAILY_EXERCISE_EXP_POOL - active.sumOf { it.expReward })
+                    .coerceAtLeast(0)
+                val share = expReward.coerceIn(0, remaining)
+                val newId = db.exerciseDao().insertRaw(
+                    ExerciseEntity(
+                        name = first.name,
+                        muscleGroup = muscleGroup,
+                        currentLevelIndex = 0,
+                        sets = first.sets,
+                        targetReps = first.target,
+                        unit = unit,
+                        orderInDay = (active.maxOfOrNull { it.orderInDay } ?: 0) + 1,
+                        dayOfWeek = dow,
+                        levelSince = iso,
+                        expReward = share,
+                        createdOn = iso,
+                        archivedOn = null,
+                        isCustom = isCustom
+                    )
+                )
+                db.exerciseDao().upsertProgression(
+                    ExerciseProgressionEntity(newId, ProgressionLevel.toJson(safeLevels))
+                )
+            }
+        }
+        afterPlanChange(today)
+    }
+
+    /**
+     * Edits one plan row. EXP is clamped so the day's total never exceeds the pool. When
+     * [levels] is null the existing ladder is kept and its current level is synced with the
+     * edited name/sets/target.
+     */
+    suspend fun updatePlanExercise(
+        exerciseId: Long,
+        name: String,
+        sets: Int,
+        targetReps: Int,
+        expReward: Int,
+        levels: List<ProgressionLevel>?,
+        today: AccendDate = AccendDate.today()
+    ) {
+        val exercise = db.exerciseDao().getById(exerciseId) ?: return
+        val iso = today.toIsoString()
+        val othersSum = db.exerciseDao().activeOn(exercise.dayOfWeek, iso)
+            .filter { it.id != exerciseId }
+            .sumOf { it.expReward }
+        val maxShare = (AppConfig.DAILY_EXERCISE_EXP_POOL - othersSum).coerceAtLeast(0)
+        val share = expReward.coerceIn(0, maxShare)
+        val safeSets = sets.coerceIn(1, 10)
+        db.withTransaction {
+            if (!levels.isNullOrEmpty()) {
+                val first = levels.first()
+                db.exerciseDao().upsert(
+                    exercise.copy(
+                        name = first.name,
+                        sets = first.sets,
+                        targetReps = first.target,
+                        expReward = share,
+                        currentLevelIndex = 0
+                    )
+                )
+                db.exerciseDao().upsertProgression(
+                    ExerciseProgressionEntity(exerciseId, ProgressionLevel.toJson(levels))
+                )
+            } else {
+                val existing = db.exerciseDao().progression(exerciseId)
+                    ?.let { ProgressionLevel.parseList(it.levelsList) }
+                    .orEmpty()
+                if (existing.isNotEmpty()) {
+                    val idx = exercise.currentLevelIndex.coerceIn(0, existing.lastIndex)
+                    val updated = existing.mapIndexed { i, lvl ->
+                        if (i == idx) lvl.copy(name = name, sets = safeSets, target = targetReps) else lvl
+                    }
+                    db.exerciseDao().upsertProgression(
+                        ExerciseProgressionEntity(exerciseId, ProgressionLevel.toJson(updated))
+                    )
+                }
+                db.exerciseDao().upsert(
+                    exercise.copy(name = name, sets = safeSets, targetReps = targetReps, expReward = share)
+                )
+            }
+        }
+        afterPlanChange(today)
+    }
+
+    suspend fun reorderDay(dow: Int, orderedIds: List<Long>, today: AccendDate = AccendDate.today()) {
+        db.withTransaction {
+            orderedIds.forEachIndexed { index, id ->
+                db.exerciseDao().getById(id)?.let { db.exerciseDao().upsert(it.copy(orderInDay = index + 1)) }
+            }
+        }
+        afterPlanChange(today)
+    }
+
+    /** Archives every active exercise (history kept) and re-inserts the default plan. */
+    suspend fun resetPlanToDefault(today: AccendDate = AccendDate.today()) {
+        val iso = today.toIsoString()
+        db.withTransaction {
+            db.exerciseDao().allOnce()
+                .filter { it.archivedOn == null }
+                .forEach { db.exerciseDao().upsert(it.copy(archivedOn = iso)) }
+            seedRepo.insertDefaultExercises(iso)
+        }
+        afterPlanChange(today)
+    }
+
     suspend fun getDayDetailSnapshot(date: AccendDate, readingTarget: Int): DayDetailSnapshot {
         val iso = date.toIsoString()
-        val exercises = db.exerciseDao().forDayOnce(date.weekdaySundayOne)
+        val exercises = db.exerciseDao().activeOn(date.weekdaySundayOne, iso)
         val exLogs = db.exerciseLogDao().forDateOnce(iso)
         val nutrition = db.nutritionDao().forDateOnce(iso)
         val meditations = db.mindDao().meditationForDateOnce(iso)

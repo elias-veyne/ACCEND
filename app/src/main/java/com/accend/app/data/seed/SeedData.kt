@@ -190,6 +190,27 @@ object SeedData {
         SeedExerciseSpec(7, 3, "Neck Mobility", MuscleGroup.RECOVERY, 1, 0, TargetUnit.NONE)
     )
 
+    /** Default EXP share per spec: the 150 pool split evenly per weekday, remainder to lowest orderInDay. */
+    fun defaultExpRewards(): Map<SeedExerciseSpec, Int> {
+        val result = mutableMapOf<SeedExerciseSpec, Int>()
+        weeklyProgram.groupBy { it.dayOfWeek }.values.forEach { daySpecs ->
+            val ordered = daySpecs.sortedBy { it.orderInDay }
+            if (ordered.isEmpty()) return@forEach
+            val base = 150 / ordered.size
+            var remainder = 150 - base * ordered.size
+            ordered.forEach { spec ->
+                val share = base + if (remainder > 0) {
+                    remainder--
+                    1
+                } else {
+                    0
+                }
+                result[spec] = share
+            }
+        }
+        return result
+    }
+
     fun buildLevelsFor(spec: SeedExerciseSpec): List<ProgressionLevel> {
         return if (spec.compoundLadder != null) {
             spec.compoundLadder.map { (lvlName, target) ->

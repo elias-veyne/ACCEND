@@ -32,6 +32,8 @@ data class AccendPrefs(
     val dailyReminderEnabled: Boolean = true,
     val missAlertEnabled: Boolean = true,
     val hapticLevel: HapticLevel = HapticLevel.HIGH,
+    /** True once the default/cloud training plan has been seeded; prevents accidental re-seeds. */
+    val planSeeded: Boolean = false,
     // Internal evaluator state (non-exported)
     val lastEvaluatedDate: String? = null,
     val miss2Armed: Boolean = true,
@@ -55,6 +57,7 @@ class PrefsRepository(private val context: Context) {
         val DAILY_REMINDER_ENABLED = booleanPreferencesKey("dailyReminderEnabled")
         val MISS_ALERT_ENABLED = booleanPreferencesKey("missAlertEnabled")
         val HAPTIC_LEVEL = stringPreferencesKey("hapticLevel")
+        val PLAN_SEEDED = booleanPreferencesKey("planSeeded")
         val LAST_EVALUATED_DATE = stringPreferencesKey("lastEvaluatedDate")
         val MISS2_ARMED = booleanPreferencesKey("miss2Armed")
         val LAST_MISS_ALERT_DATE = stringPreferencesKey("lastMissAlertDate")
@@ -78,6 +81,7 @@ class PrefsRepository(private val context: Context) {
             missAlertEnabled = p[Keys.MISS_ALERT_ENABLED] ?: true,
             hapticLevel = runCatching { HapticLevel.valueOf(p[Keys.HAPTIC_LEVEL] ?: "HIGH") }
                 .getOrDefault(HapticLevel.HIGH),
+            planSeeded = p[Keys.PLAN_SEEDED] ?: false,
             lastEvaluatedDate = p[Keys.LAST_EVALUATED_DATE],
             miss2Armed = p[Keys.MISS2_ARMED] ?: true,
             lastMissAlertDate = p[Keys.LAST_MISS_ALERT_DATE]
@@ -88,6 +92,10 @@ class PrefsRepository(private val context: Context) {
 
     suspend fun setOnboarded(value: Boolean) {
         context.accendDataStore.edit { it[Keys.ONBOARDED] = value }
+    }
+
+    suspend fun setPlanSeeded(value: Boolean) {
+        context.accendDataStore.edit { it[Keys.PLAN_SEEDED] = value }
     }
 
     /** Versioned, per-UID flag: v2 republishes profiles that stored a Storage URL in v1. */

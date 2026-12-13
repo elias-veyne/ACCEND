@@ -146,7 +146,7 @@ class DailyReminderWorker(
         val dayNum = (AccendDate.daysBetween(joined, today) + 1).coerceAtLeast(1)
         val iso = today.toIsoString()
 
-        val exercises = container.database.exerciseDao().forDayOnce(today.weekdaySundayOne)
+        val exercises = container.database.exerciseDao().activeOn(today.weekdaySundayOne, iso)
         val exLogs = container.database.exerciseLogDao().forDateOnce(iso)
         val nutrition = container.database.nutritionDao().forDateOnce(iso)
         val meditations = container.database.mindDao().meditationForDateOnce(iso)

@@ -24,13 +24,13 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val database: AccendDatabase by lazy { AccendDatabase.create(appContext) }
-    val seedRepo: SeedRepository by lazy { SeedRepository(database) }
-    // The cloud repo seeds the local program before pulling logs so exercise IDs can be mapped.
-    val cloudRepo: CloudRepository by lazy { CloudRepository(appContext, database, seedRepo) }
     val prefsRepo: PrefsRepository by lazy { PrefsRepository(appContext) }
+    val seedRepo: SeedRepository by lazy { SeedRepository(database, prefsRepo) }
+    // The cloud repo seeds the local program before pulling logs so exercise IDs can be mapped.
+    val cloudRepo: CloudRepository by lazy { CloudRepository(appContext, database, seedRepo, prefsRepo) }
     val dayEvaluator: DayEvaluator by lazy { DayEvaluator(database, prefsRepo) }
     val userRepo: UserRepository by lazy { UserRepository(database, prefsRepo, seedRepo) }
-    val disciplineRepo: DisciplineRepository by lazy { DisciplineRepository(database, dayEvaluator, cloudRepo) }
+    val disciplineRepo: DisciplineRepository by lazy { DisciplineRepository(database, dayEvaluator, cloudRepo, seedRepo) }
     val moneyRepo: MoneyRepository by lazy { MoneyRepository(database, cloudRepo) }
     val bodyRepo: BodyRepository by lazy { BodyRepository(database) }
     val exportImportManager: ExportImportManager by lazy {

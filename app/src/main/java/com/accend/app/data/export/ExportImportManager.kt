@@ -47,6 +47,47 @@ data class ImportPreview(
     val rawJson: String
 )
 
+/** Shared exercise JSON shape used by local export/import and cloud plan sync. */
+internal fun exerciseToJson(e: ExerciseEntity, levelsList: String? = null): JSONObject =
+    JSONObject().apply {
+        put("id", e.id)
+        put("name", e.name)
+        put("muscleGroup", e.muscleGroup.name)
+        put("currentLevelIndex", e.currentLevelIndex)
+        put("sets", e.sets)
+        put("targetReps", e.targetReps)
+        put("unit", e.unit.name)
+        put("orderInDay", e.orderInDay)
+        put("dayOfWeek", e.dayOfWeek)
+        put("levelSince", e.levelSince ?: JSONObject.NULL)
+        put("suggestionSnoozedOn", e.suggestionSnoozedOn ?: JSONObject.NULL)
+        put("expReward", e.expReward)
+        put("createdOn", e.createdOn)
+        put("archivedOn", e.archivedOn ?: JSONObject.NULL)
+        put("isCustom", e.isCustom)
+        levelsList?.let { put("levelsList", it) }
+    }
+
+/** Parses [exerciseToJson] output; missing v2 fields (old backups) fall back to defaults. */
+internal fun exerciseFromJson(o: JSONObject): ExerciseEntity = ExerciseEntity(
+    name = o.getString("name"),
+    muscleGroup = runCatching { MuscleGroup.valueOf(o.getString("muscleGroup")) }
+        .getOrDefault(MuscleGroup.RECOVERY),
+    currentLevelIndex = o.optInt("currentLevelIndex", 0),
+    sets = o.optInt("sets", 1),
+    targetReps = o.optInt("targetReps", 0),
+    unit = runCatching { TargetUnit.valueOf(o.getString("unit")) }
+        .getOrDefault(TargetUnit.REPS),
+    orderInDay = o.optInt("orderInDay", 1),
+    dayOfWeek = o.optInt("dayOfWeek", 1),
+    levelSince = o.optString("levelSince").takeIf { it.isNotBlank() && it != "null" },
+    suggestionSnoozedOn = o.optString("suggestionSnoozedOn").takeIf { it.isNotBlank() && it != "null" },
+    expReward = o.optInt("expReward", 0),
+    createdOn = o.optString("createdOn").takeIf { it.isNotBlank() && it != "null" } ?: "2000-01-01",
+    archivedOn = o.optString("archivedOn").takeIf { it.isNotBlank() && it != "null" },
+    isCustom = o.optBoolean("isCustom", false)
+)
+
 class ExportImportManager(
     private val context: Context,
     private val db: AccendDatabase,
@@ -105,21 +146,10 @@ class ExportImportManager(
                 put("missAlertEnabled", prefs.missAlertEnabled)
                 put("hapticLevel", prefs.hapticLevel.name)
             })
+            val progressionByExercise = progressions.associateBy { it.exerciseId }
             put("exercises", JSONArray().apply {
                 exercises.forEach { e ->
-                    put(JSONObject().apply {
-                        put("id", e.id)
-                        put("name", e.name)
-                        put("muscleGroup", e.muscleGroup.name)
-                        put("currentLevelIndex", e.currentLevelIndex)
-                        put("sets", e.sets)
-                        put("targetReps", e.targetReps)
-                        put("unit", e.unit.name)
-                        put("orderInDay", e.orderInDay)
-                        put("dayOfWeek", e.dayOfWeek)
-                        put("levelSince", e.levelSince)
-                        put("suggestionSnoozedOn", e.suggestionSnoozedOn)
-                    })
+                    put(exerciseToJson(e, progressionByExercise[e.id]?.levelsList))
                 }
             })
             put("progressions", JSONArray().apply {
@@ -336,23 +366,17 @@ class ExportImportManager(
             for (i in 0 until exArr.length()) {
                 val o = exArr.getJSONObject(i)
                 val oldId = o.optLong("id", 0L)
+                val parsed = exerciseFromJson(o)
                 val newId = db.exerciseDao().insertRaw(
-                    ExerciseEntity(
-                        name = o.getString("name"),
-                        muscleGroup = runCatching { MuscleGroup.valueOf(o.getString("muscleGroup")) }
-                            .getOrDefault(MuscleGroup.RECOVERY),
-                        currentLevelIndex = o.optInt("currentLevelIndex", 0),
-                        sets = o.optInt("sets", 1),
-                        targetReps = o.optInt("targetReps", 0),
-                        unit = runCatching { TargetUnit.valueOf(o.getString("unit")) }
-                            .getOrDefault(TargetUnit.REPS),
-                        orderInDay = o.optInt("orderInDay", i + 1),
-                        dayOfWeek = o.optInt("dayOfWeek", 1),
-                        levelSince = o.optString("levelSince").takeIf { it.isNotBlank() && it != "null" },
-                        suggestionSnoozedOn = o.optString("suggestionSnoozedOn").takeIf { it.isNotBlank() && it != "null" }
-                    )
+                    if (o.has("orderInDay")) parsed else parsed.copy(orderInDay = i + 1)
                 )
                 exerciseIdMap[oldId] = newId
+                // Newer exports embed the ladder per exercise; older ones use "progressions".
+                o.optString("levelsList").takeIf { it.isNotBlank() && it != "null" }?.let { embedded ->
+                    db.exerciseDao().upsertProgression(
+                        ExerciseProgressionEntity(exerciseId = newId, levelsList = embedded)
+                    )
+                }
             }
 
             if (exArr.length() == 0) {
@@ -550,6 +574,7 @@ class ExportImportManager(
         }
 
         evaluator.catchUp()
+        prefsRepo.setPlanSeeded(true)
         NotificationScheduler.sync(context, prefsRepo.getSnapshot())
     }
 
@@ -581,6 +606,7 @@ class ExportImportManager(
             seedRepo.insertDefaultExercises(todayIso)
         }
         prefsRepo.clearEvaluatorState()
+        prefsRepo.setPlanSeeded(true)
         evaluator.catchUp()
         NotificationScheduler.sync(context, prefsRepo.getSnapshot())
     }

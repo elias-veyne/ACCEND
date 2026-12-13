@@ -1,5 +1,6 @@
 package com.accend.app.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -86,8 +87,17 @@ data class ExerciseEntity(
     val orderInDay: Int,
     val dayOfWeek: Int, // 1=Sun .. 7=Sat
     val levelSince: String? = null,
-    val suggestionSnoozedOn: String? = null
-)
+    val suggestionSnoozedOn: String? = null,
+    // Custom training plan (schema v2). Defaults must match MIGRATION_1_2 exactly.
+    @ColumnInfo(defaultValue = "0") val expReward: Int = 0,
+    @ColumnInfo(defaultValue = "'2000-01-01'") val createdOn: String = "2000-01-01",
+    val archivedOn: String? = null,
+    @ColumnInfo(defaultValue = "0") val isCustom: Boolean = false
+) {
+    /** True when this exercise belonged to the plan on [iso] (yyyy-MM-dd, lexicographic = chronological). */
+    fun isActiveOn(iso: String): Boolean =
+        createdOn <= iso && (archivedOn == null || iso < archivedOn)
+}
 
 @Entity(
     tableName = "exercise_progression",

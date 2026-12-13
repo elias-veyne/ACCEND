@@ -3,14 +3,21 @@ package com.accend.app.data.cloud
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.room.withTransaction
 import com.accend.app.data.db.AccendDatabase
 import com.accend.app.data.db.DeepWorkLogEntity
+import com.accend.app.data.db.ExerciseEntity
 import com.accend.app.data.db.ExerciseLogEntity
+import com.accend.app.data.db.ExerciseProgressionEntity
 import com.accend.app.data.db.MeditationLogEntity
 import com.accend.app.data.db.MoneyTransactionEntity
+import com.accend.app.data.db.MuscleGroup
 import com.accend.app.data.db.NutritionLogEntity
 import com.accend.app.data.db.ReadingLogEntity
 import com.accend.app.data.db.ScreenTimeLogEntity
+import com.accend.app.data.db.TargetUnit
+import com.accend.app.data.export.exerciseToJson
+import com.accend.app.data.prefs.PrefsRepository
 import com.accend.app.data.repo.SeedRepository
 import com.accend.app.util.AccendDate
 import com.accend.app.util.ImageUtils
@@ -37,6 +44,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** EXP thresholds used across the app, the leaderboard and the Home HUD. */
 object LevelCalculator {
@@ -76,7 +85,8 @@ data class RemoteProfile(
 class CloudRepository(
     private val context: Context,
     private val db: AccendDatabase,
-    private val seedRepo: SeedRepository
+    private val seedRepo: SeedRepository,
+    private val prefsRepo: PrefsRepository
 ) {
 
     companion object {
@@ -98,6 +108,8 @@ class CloudRepository(
     private val users get() = firestore.collection("users")
     private fun logDoc(uid: String, date: String) =
         users.document(uid).collection("logs").document(date)
+    private fun planDoc(uid: String) =
+        users.document(uid).collection("plan").document("current")
 
     fun authState(): Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { trySend(it.currentUser) }
@@ -217,6 +229,7 @@ class CloudRepository(
             user.reauthenticate(GoogleAuthProvider.getCredential(idToken, null)).await()
         }
         val uid = user.uid
+        runCatching { planDoc(uid).delete().await() }
         listOf("logs", "exp_events").forEach { name ->
             while (true) {
                 val docs = users.document(uid).collection(name).limit(400).get().await().documents
@@ -368,11 +381,90 @@ class CloudRepository(
         awaitClose { registration?.remove() }
     }
 
+    private enum class PlanRestoreResult { RESTORED, MISSING, ERROR }
+
+    /**
+     * Publishes ALL exercises (including archived) with their ladder JSON as one document at
+     * users/{uid}/plan/current. Called after every plan edit. Shape reuses the export JSON.
+     */
+    suspend fun savePlanToCloud() {
+        val uid = currentUid ?: return
+        withTimeoutOrNull(15_000L) {
+            runCatching {
+                val levelsByExercise = db.exerciseDao().allProgressionsOnce()
+                    .associateBy { it.exerciseId }
+                val rows = db.exerciseDao().allOnce().map { e ->
+                    jsonToFirestoreMap(exerciseToJson(e, levelsByExercise[e.id]?.levelsList))
+                }
+                planDoc(uid).set(
+                    mapOf<String, Any>(
+                        "exercises" to rows,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }.onFailure { Log.e(TAG, "Plan save failed", it) }
+        }
+    }
+
+    /**
+     * Restores the cloud plan on a fresh install (planSeeded == false) BEFORE defaults are
+     * seeded and BEFORE logs are pulled, so pulled log names map to the restored rows.
+     * Refuses to overwrite when local exercise logs already exist (upgraded install with a
+     * purely local plan): the local plan then stays authoritative and publishes on next edit.
+     */
+    private suspend fun restorePlanFromCloud(uid: String): PlanRestoreResult {
+        if (db.exerciseLogDao().allOnce().isNotEmpty()) return PlanRestoreResult.ERROR
+        return try {
+            val snapshot = planDoc(uid).get().await()
+            if (!snapshot.exists()) return PlanRestoreResult.MISSING
+            @Suppress("UNCHECKED_CAST")
+            val rawExercises = snapshot.get("exercises") as? List<*> ?: return PlanRestoreResult.MISSING
+            if (rawExercises.isEmpty()) return PlanRestoreResult.MISSING
+            val parsed = rawExercises.mapNotNull { item ->
+                (item as? Map<*, *>)?.let { row ->
+                    exerciseFromFirestoreMap(row) to (row["levelsList"] as? String)
+                }
+            }
+            if (parsed.isEmpty()) return PlanRestoreResult.MISSING
+            db.withTransaction {
+                db.exerciseDao().deleteAll()
+                parsed.forEach { (exercise, levelsList) ->
+                    val newId = db.exerciseDao().insertRaw(exercise)
+                    if (!levelsList.isNullOrBlank()) {
+                        db.exerciseDao().upsertProgression(
+                            ExerciseProgressionEntity(newId, levelsList)
+                        )
+                    }
+                }
+            }
+            prefsRepo.setPlanSeeded(true)
+            PlanRestoreResult.RESTORED
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Plan restore failed", error)
+            PlanRestoreResult.ERROR
+        }
+    }
+
     /** Pull remote logs down first, then push the merged local state back up. */
     suspend fun fullSync() {
         val uid = currentUid ?: return
-        // Seed first: remote exercise logs are keyed by exercise name and need local exercise IDs.
-        seedRepo.seedIfEmpty()
+        // Plan first (fresh installs): restore the cloud plan before seeding defaults and
+        // before pulling logs, since remote exercise logs are keyed by exercise name.
+        if (!prefsRepo.getSnapshot().planSeeded) {
+            when (restorePlanFromCloud(uid)) {
+                PlanRestoreResult.RESTORED -> Unit
+                PlanRestoreResult.MISSING -> {
+                    seedRepo.seedIfEmpty()
+                    // Brand-new cloud account: publish the seeded default plan once.
+                    savePlanToCloud()
+                }
+                PlanRestoreResult.ERROR -> seedRepo.seedIfEmpty()
+            }
+        } else {
+            seedRepo.seedIfEmpty()
+        }
         // Log sync is best-effort: a missing logs permission must not block sign-in.
         runCatching { pullAll(uid) }.onFailure { Log.e(TAG, "Log pull failed", it) }
         val today = AccendDate.today()
@@ -392,14 +484,62 @@ class CloudRepository(
         }
     }
 
+    /** Converts the shared export JSON object into a Firestore-safe map (drops JSON nulls). */
+    private fun jsonToFirestoreMap(obj: JSONObject): Map<String, Any> {
+        val map = HashMap<String, Any>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            when (val value = obj.get(key)) {
+                JSONObject.NULL -> Unit
+                is JSONObject -> map[key] = jsonToFirestoreMap(value)
+                is JSONArray -> map[key] = (0 until value.length()).mapNotNull { i ->
+                    when (val item = value.get(i)) {
+                        JSONObject.NULL -> null
+                        is JSONObject -> jsonToFirestoreMap(item)
+                        else -> item
+                    }
+                }
+                else -> map[key] = value
+            }
+        }
+        return map
+    }
+
+    /** Inverse of [exerciseToJson] for Firestore rows; missing v2 fields use defaults. */
+    private fun exerciseFromFirestoreMap(row: Map<*, *>): ExerciseEntity {
+        fun string(key: String): String? = (row[key] as? String)?.takeIf { it.isNotBlank() }
+        fun int(key: String, default: Int): Int = (row[key] as? Number)?.toInt() ?: default
+        return ExerciseEntity(
+            name = string("name") ?: "Exercise",
+            muscleGroup = runCatching { MuscleGroup.valueOf(string("muscleGroup") ?: "") }
+                .getOrDefault(MuscleGroup.RECOVERY),
+            currentLevelIndex = int("currentLevelIndex", 0),
+            sets = int("sets", 1),
+            targetReps = int("targetReps", 0),
+            unit = runCatching { TargetUnit.valueOf(string("unit") ?: "") }
+                .getOrDefault(TargetUnit.REPS),
+            orderInDay = int("orderInDay", 1),
+            dayOfWeek = int("dayOfWeek", 1),
+            levelSince = string("levelSince"),
+            suggestionSnoozedOn = string("suggestionSnoozedOn"),
+            expReward = int("expReward", 0),
+            createdOn = string("createdOn") ?: "2000-01-01",
+            archivedOn = string("archivedOn"),
+            isCustom = row["isCustom"] as? Boolean ?: false
+        )
+    }
+
     private suspend fun pushDay(uid: String, date: String) {
         val data = HashMap<String, Any>()
 
         val exercises = ArrayList<Map<String, Any>>()
         db.exerciseLogDao().forDateOnce(date).forEach { log ->
             val row = HashMap<String, Any>()
+            val exercise = db.exerciseDao().getById(log.exerciseId)
             row["exerciseId"] = log.exerciseId
-            row["exerciseName"] = db.exerciseDao().getById(log.exerciseId)?.name ?: log.levelNameSnapshot
+            row["exerciseName"] = exercise?.name ?: log.levelNameSnapshot
+            row["dayOfWeek"] = exercise?.dayOfWeek ?: 0
             row["done"] = log.done
             row["levelName"] = log.levelNameSnapshot
             row["volume"] = log.volumeSnapshot
@@ -503,10 +643,16 @@ class CloudRepository(
     private suspend fun pullDay(date: String, raw: Map<String, Any>?, localExercises: List<com.accend.app.data.db.ExerciseEntity>) {
         if (raw == null) return
 
+        val logDate = AccendDate.parseOrNull(date)
+        val logDow = logDate?.weekdaySundayOne
         (raw["exercise"] as? List<*>)?.forEach { item ->
             val row = item as? Map<*, *> ?: return@forEach
             val name = (row["exerciseName"] as? String) ?: (row["levelName"] as? String) ?: return@forEach
-            val exercise = localExercises.firstOrNull { it.name == name } ?: return@forEach
+            // Prefer name + weekday of the log's date (custom plans reuse names across days),
+            // then fall back to name-only for legacy logs.
+            val exercise = localExercises.firstOrNull {
+                it.name == name && logDow != null && it.dayOfWeek == logDow && it.isActiveOn(date)
+            } ?: localExercises.firstOrNull { it.name == name } ?: return@forEach
             val done = row["done"] as? Boolean ?: false
             val volume = (row["volume"] as? Number)?.toDouble() ?: 0.0
             db.exerciseLogDao().upsert(

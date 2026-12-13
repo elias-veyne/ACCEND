@@ -23,11 +23,15 @@ interface UserDao {
 
 @Dao
 interface ExerciseDao {
-    @Query("SELECT * FROM exercise WHERE dayOfWeek = :dow ORDER BY orderInDay ASC")
-    fun forDay(dow: Int): Flow<List<ExerciseEntity>>
+    /** Exercises of [dow] that were part of the plan on [iso] (createdOn <= iso < archivedOn). */
+    @Query(
+        "SELECT * FROM exercise WHERE dayOfWeek = :dow AND createdOn <= :iso " +
+            "AND (archivedOn IS NULL OR :iso < archivedOn) ORDER BY orderInDay ASC"
+    )
+    suspend fun activeOn(dow: Int, iso: String): List<ExerciseEntity>
 
-    @Query("SELECT * FROM exercise WHERE dayOfWeek = :dow ORDER BY orderInDay ASC")
-    suspend fun forDayOnce(dow: Int): List<ExerciseEntity>
+    @Query("DELETE FROM exercise WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("SELECT * FROM exercise ORDER BY muscleGroup ASC, dayOfWeek ASC, orderInDay ASC")
     fun all(): Flow<List<ExerciseEntity>>
@@ -88,6 +92,9 @@ interface ExerciseLogDao {
 
     @Query("SELECT * FROM exercise_log WHERE date = :date AND exerciseId = :exerciseId LIMIT 1")
     suspend fun getByDateAndExercise(date: String, exerciseId: Long): ExerciseLogEntity?
+
+    @Query("SELECT COUNT(*) FROM exercise_log WHERE exerciseId = :id")
+    suspend fun countForExercise(id: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(log: ExerciseLogEntity)
