@@ -2,7 +2,12 @@ package com.accend.app.ui.nav
 
 import android.content.Intent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +49,7 @@ import com.accend.app.ui.onboarding.OnboardingScreen
 import com.accend.app.ui.settings.BodyLogsScreen
 import com.accend.app.ui.settings.DataScreen
 import com.accend.app.ui.settings.ProgressionScreen
+import com.accend.app.ui.settings.TrainingPlanScreen
 import com.accend.app.ui.settings.SettingsScreen
 import com.accend.app.ui.signin.SignInScreen
 import com.accend.app.ui.splash.SplashScreen
@@ -67,6 +73,7 @@ object Routes {
     const val MEDITATION = "meditation"
     const val DEEP_WORK = "deepwork?minutes={minutes}"
     const val PROGRESSION = "progression"
+    const val SETTINGS_PLAN = "settings/plan"
     const val SETTINGS_BODY = "settings/body"
     const val SETTINGS_DATA = "settings/data"
 
@@ -96,6 +103,7 @@ fun AccendNavHost(
     val leaderboardState by viewModel.leaderboardState.collectAsStateWithLifecycle()
     val settingsState by viewModel.settingsState.collectAsStateWithLifecycle()
     val progressionRows by viewModel.progressionRows.collectAsStateWithLifecycle()
+    val planState by viewModel.planState.collectAsStateWithLifecycle()
     val weights by viewModel.allWeights.collectAsStateWithLifecycle()
     val heights by viewModel.allHeights.collectAsStateWithLifecycle()
     val pendingDeleteTx by viewModel.pendingDeleteTx.collectAsStateWithLifecycle()
@@ -116,6 +124,13 @@ fun AccendNavHost(
             snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
         }
     }
+
+    // --- Screen transition helpers (all ≤300ms, non-blocking) ---
+    fun tabIndexOf(route: String?): Int = MainTab.entries.indexOfFirst { it.route == route }
+    fun isSubScreen(route: String?): Boolean = route != null && (
+        route == Routes.PROGRESSION || route == Routes.MEDITATION ||
+            route.startsWith("settings/") || route.startsWith("deepwork")
+        )
 
     LaunchedEffect(openDailyDeepLink, prefs.onboarded, currentRoute) {
         if (openDailyDeepLink && prefs.onboarded && currentRoute != null && currentRoute != Routes.SPLASH) {
@@ -150,6 +165,7 @@ fun AccendNavHost(
                 AccendBottomBar(
                     currentRoute = currentRoute,
                     hasProgressionBadge = settingsState.pendingProgressionsCount > 0,
+                    hapticLevel = prefs.hapticLevel,
                     onSelectTab = { navigateToTab(it) }
                 )
             }
@@ -167,7 +183,74 @@ fun AccendNavHost(
                 startDestination = Routes.SPLASH,
                 modifier = Modifier
                     .widthIn(max = 640.dp)
-                    .fillMaxSize()
+                    .fillMaxSize(),
+                // Main-tab switches slide in the direction of the tab index change
+                // (width/10, 240ms); sub-screens get a gentle fade + width/8 slide (260ms);
+                // splash/sign-in/onboarding are plain fades. All ≤300ms.
+                enterTransition = {
+                    val fromIdx = tabIndexOf(initialState.destination.route)
+                    val toIdx = tabIndexOf(targetState.destination.route)
+                    when {
+                        fromIdx >= 0 && toIdx >= 0 -> {
+                            val forward = toIdx > fromIdx
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
+                                if (forward) off / 10 else -off / 10
+                            } + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                        }
+                        isSubScreen(targetState.destination.route) ->
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 8 } +
+                                fadeIn(tween(260, easing = FastOutSlowInEasing))
+                        else -> fadeIn(tween(220, easing = FastOutSlowInEasing))
+                    }
+                },
+                exitTransition = {
+                    val fromIdx = tabIndexOf(initialState.destination.route)
+                    val toIdx = tabIndexOf(targetState.destination.route)
+                    when {
+                        fromIdx >= 0 && toIdx >= 0 -> {
+                            val forward = toIdx > fromIdx
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
+                                if (forward) -off / 10 else off / 10
+                            } + fadeOut(tween(240, easing = FastOutSlowInEasing))
+                        }
+                        isSubScreen(initialState.destination.route) ->
+                            slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } +
+                                fadeOut(tween(260, easing = FastOutSlowInEasing))
+                        else -> fadeOut(tween(220, easing = FastOutSlowInEasing))
+                    }
+                },
+                popEnterTransition = {
+                    val fromIdx = tabIndexOf(initialState.destination.route)
+                    val toIdx = tabIndexOf(targetState.destination.route)
+                    when {
+                        fromIdx >= 0 && toIdx >= 0 -> {
+                            val backward = toIdx < fromIdx
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
+                                if (backward) -off / 10 else off / 10
+                            } + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                        }
+                        isSubScreen(initialState.destination.route) || isSubScreen(targetState.destination.route) ->
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } +
+                                fadeIn(tween(260, easing = FastOutSlowInEasing))
+                        else -> fadeIn(tween(220, easing = FastOutSlowInEasing))
+                    }
+                },
+                popExitTransition = {
+                    val fromIdx = tabIndexOf(initialState.destination.route)
+                    val toIdx = tabIndexOf(targetState.destination.route)
+                    when {
+                        fromIdx >= 0 && toIdx >= 0 -> {
+                            val backward = toIdx < fromIdx
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
+                                if (backward) off / 10 else -off / 10
+                            } + fadeOut(tween(240, easing = FastOutSlowInEasing))
+                        }
+                        isSubScreen(initialState.destination.route) || isSubScreen(targetState.destination.route) ->
+                            slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 8 } +
+                                fadeOut(tween(260, easing = FastOutSlowInEasing))
+                        else -> fadeOut(tween(220, easing = FastOutSlowInEasing))
+                    }
+                }
             ) {
                 composable(Routes.SPLASH) {
                     SplashScreen(
@@ -374,6 +457,7 @@ fun AccendNavHost(
                             viewModel.updateTargets(sc, rd, dw, sp, wg, hg, rw)
                         },
                         onSetHapticLevel = { viewModel.setHapticLevel(it) },
+                        onOpenPlan = { navController.navigate(Routes.SETTINGS_PLAN) },
                         onOpenProgression = { navController.navigate(Routes.PROGRESSION) },
                         onOpenBodyLogs = { navController.navigate(Routes.SETTINGS_BODY) },
                         onOpenDataScreen = { navController.navigate(Routes.SETTINGS_DATA) },
@@ -448,6 +532,30 @@ fun AccendNavHost(
                             showMessage("Suggestion snoozed until next completed session.")
                         },
                         onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.SETTINGS_PLAN) {
+                    TrainingPlanScreen(
+                        state = planState,
+                        onBack = { navController.popBackStack() },
+                        onAdd = { name, mg, unit, sets, target, days, exp, isCustom, levels ->
+                            viewModel.addPlanExercise(name, mg, unit, sets, target, days, exp, isCustom, levels)
+                            showMessage("Exercise added to your plan.")
+                        },
+                        onUpdate = { id, name, sets, target, exp, levels ->
+                            viewModel.updatePlanExercise(id, name, sets, target, exp, levels)
+                            showMessage("Exercise updated.")
+                        },
+                        onArchiveOrDelete = { id ->
+                            viewModel.archiveOrDeletePlanExercise(id)
+                            showMessage("Exercise removed from your plan.")
+                        },
+                        onMove = { id, up -> viewModel.movePlanExercise(id, up) },
+                        onResetDefault = {
+                            viewModel.resetPlanToDefault()
+                            showMessage("Default training plan restored.")
+                        }
                     )
                 }
 

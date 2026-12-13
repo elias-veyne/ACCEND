@@ -2,6 +2,7 @@ package com.accend.app.ui.components
 
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,8 +13,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,8 +70,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +86,8 @@ import com.accend.app.R
 import com.accend.app.ui.theme.AccendPalette
 import com.accend.app.ui.theme.AccendThemeTokens
 import com.accend.app.ui.theme.MonoFontFamily
+import com.accend.app.util.HapticLevel
+import com.accend.app.util.Haptics
 import java.io.File
 
 @Composable
@@ -194,77 +202,212 @@ enum class MainTab(
 fun AccendBottomBar(
     currentRoute: String?,
     hasProgressionBadge: Boolean,
+    hapticLevel: HapticLevel = HapticLevel.HIGH,
     onSelectTab: (MainTab) -> Unit
 ) {
     val c = AccendThemeTokens.colors
+    val selectedIndex = MainTab.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(c.surfaceElevated)
+            // Translucent gradient surface instead of the flat color.
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        c.surfaceElevated.copy(alpha = 0.92f),
+                        c.surfaceElevated.copy(alpha = 0.86f)
+                    )
+                )
+            )
             .navigationBarsPadding()
     ) {
-        HorizontalDivider(color = c.borderSubtle, thickness = 1.dp)
-        Row(
+        // 1dp top highlight border.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MainTab.entries.forEach { tab ->
-                val selected = currentRoute == tab.route
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectTab(tab) }
-                        .padding(vertical = 4.dp)
-                        .testTag("nav_tab_${tab.route}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(56.dp)
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (selected) AccendPalette.AccentWhite else Color.Transparent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) AccendPalette.OnAccentWhite else c.textMuted,
-                            modifier = Modifier.size(20.dp)
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.20f),
+                            Color.White.copy(alpha = 0.06f)
                         )
-                        if (tab == MainTab.SETTINGS && hasProgressionBadge) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 5.dp, end = 12.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) AccendPalette.OnAccentWhite else c.success)
-                            )
-                        }
+                    )
+                )
+        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val horizontalPadding = 6.dp
+            val tabWidth = (maxWidth - horizontalPadding * 2) / MainTab.entries.size
+            val indicatorX by animateDpAsState(
+                targetValue = horizontalPadding + tabWidth * selectedIndex.toFloat() + (tabWidth - 56.dp) / 2,
+                animationSpec = spring(
+                    dampingRatio = 0.8f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "nav_glass_indicator_x"
+            )
+
+            // ONE shared glass indicator sliding between tabs (behind the icons/labels).
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorX, y = 8.dp)
+                    .width(56.dp)
+                    .height(32.dp)
+                    .drawBehind {
+                        // Soft white glow.
+                        drawRoundRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.20f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width / 2f, size.height / 2f),
+                                radius = size.width * 0.75f
+                            ),
+                            cornerRadius = CornerRadius(16.dp.toPx())
+                        )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = MaterialTheme.typography.bodySmall.fontFamily,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.sp
-                        ),
-                        color = if (selected) AccendPalette.AccentWhite else c.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.18f),
+                                Color.White.copy(alpha = 0.14f)
+                            )
+                        )
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                    .drawBehind {
+                        // Lighter top highlight fading 35% -> 6%.
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.35f),
+                                    Color.White.copy(alpha = 0.06f)
+                                ),
+                                startX = 0f,
+                                endX = size.width
+                            ),
+                            start = Offset(0f, 0.5f),
+                            end = Offset(size.width, 0.5f),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MainTab.entries.forEach { tab ->
+                    NavTabItem(
+                        tab = tab,
+                        selected = currentRoute == tab.route,
+                        hasBadge = tab == MainTab.SETTINGS && hasProgressionBadge,
+                        hapticLevel = hapticLevel,
+                        modifier = Modifier.weight(1f),
+                        onSelect = { onSelectTab(tab) }
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NavTabItem(
+    tab: MainTab,
+    selected: Boolean,
+    hasBadge: Boolean,
+    hapticLevel: HapticLevel,
+    modifier: Modifier = Modifier,
+    onSelect: () -> Unit
+) {
+    val c = AccendThemeTokens.colors
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+        label = "nav_press_scale_${tab.route}"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1f,
+        animationSpec = tween(180),
+        label = "nav_icon_scale_${tab.route}"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) AccendPalette.AccentWhite else c.textMuted,
+        animationSpec = tween(180),
+        label = "nav_icon_tint_${tab.route}"
+    )
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (selected) 1f else 0.72f,
+        animationSpec = tween(180),
+        label = "nav_label_alpha_${tab.route}"
+    )
+
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .scale(pressScale)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                // Tick only on an actual tab change, never on reselect.
+                if (!selected) Haptics.tick(view, hapticLevel)
+                onSelect()
+            }
+            .semantics { this.selected = selected }
+            .padding(vertical = 4.dp)
+            .testTag("nav_tab_${tab.route}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .height(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = tab.icon,
+                contentDescription = tab.label,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp).scale(iconScale)
+            )
+            if (hasBadge) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 5.dp, end = 12.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) AccendPalette.AccentWhite else c.success)
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = tab.label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MaterialTheme.typography.bodySmall.fontFamily,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                letterSpacing = 0.sp
+            ),
+            color = (if (selected) AccendPalette.AccentWhite else c.textMuted).copy(alpha = labelAlpha),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
