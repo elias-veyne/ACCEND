@@ -22,6 +22,7 @@ import com.accend.app.data.db.ProgressionLevel
 import com.accend.app.data.db.ReadingLogEntity
 import com.accend.app.data.db.ScreenTimeLogEntity
 import com.accend.app.data.db.SkillLogEntity
+import com.accend.app.data.db.TargetUnit
 import com.accend.app.data.db.UserEntity
 import com.accend.app.data.db.WeightLogEntity
 import com.accend.app.data.prefs.AccendPrefs
@@ -43,6 +44,8 @@ import com.accend.app.ui.daily.DailyWorkUiState
 import com.accend.app.ui.home.HomeUiState
 import com.accend.app.ui.leaderboard.LeaderboardUiState
 import com.accend.app.ui.money.MoneyUiState
+import com.accend.app.ui.settings.PlanRowUi
+import com.accend.app.ui.settings.PlanUiState
 import com.accend.app.ui.settings.ProgressionRowUi
 import com.accend.app.ui.settings.SettingsUiState
 import com.accend.app.util.AccendDate
@@ -61,6 +64,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -303,7 +307,9 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         val joined = AccendDate.parseOrNull(b.user?.joinedDate) ?: today
         val dayNum = (AccendDate.daysBetween(joined, today) + 1).coerceAtLeast(1)
 
-        val todayExercises = b.exercises.filter { it.dayOfWeek == today.weekdaySundayOne }.sortedBy { it.orderInDay }
+        val todayExercises = b.exercises
+            .filter { it.dayOfWeek == today.weekdaySundayOne && it.isActiveOn(todayIso) }
+            .sortedBy { it.orderInDay }
         val todayExLogs = b.exLogs.filter { it.date == todayIso }
         val todayMeds = b.meditations.filter { it.date == todayIso }
         val todayDeeps = b.deepWorks.filter { it.date == todayIso }
@@ -343,14 +349,21 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         val avgPct = if (validCells.isEmpty()) 0 else validCells.map { it.completionPercent }.average().roundToInt()
         val perfectDays = validCells.count { it.completionPercent == 100 }
 
-        // Streaks
-        val exByDow = b.exercises.groupBy { it.dayOfWeek }
+        // Streaks — each date uses the plan as it was then (createdOn/archivedOn window).
         val exLogsByDate = b.exLogs.filter { it.done }.groupBy { it.date }.mapValues { it.value.map { l -> l.exerciseId }.toSet() }
-        val physDoneDates = exLogsByDate.filter { (iso, doneIds) ->
+        fun activeIdsFor(iso: String): Set<Long> {
             val dow = AccendDate.parse(iso).weekdaySundayOne
-            val req = exByDow[dow].orEmpty().map { it.id }.toSet()
+            return b.exercises.filter { it.dayOfWeek == dow && it.isActiveOn(iso) }.map { it.id }.toSet()
+        }
+        val physDoneDates = exLogsByDate.filter { (iso, doneIds) ->
+            val req = activeIdsFor(iso)
             req.isNotEmpty() && req.all { it in doneIds }
         }.keys
+        // Rest days (no active exercises that date) are neutral for the physical streak.
+        val restDates = AccendDate.dateRange(joined, today)
+            .filter { activeIdsFor(it.toIsoString()).isEmpty() }
+            .map { it.toIsoString() }
+            .toSet()
         val medDoneDates = b.meditations.map { it.date }.toSet()
         val deepDoneDates = b.deepWorks.filter { it.completed }.map { it.date }.toSet()
 
@@ -371,7 +384,7 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
             activeDays30 = activeDays,
             avgPercent30 = avgPct,
             perfectDays30 = perfectDays,
-            physicalStreak = StreakCalculator.calculate(joined, today, physDoneDates),
+            physicalStreak = StreakCalculator.calculate(joined, today, physDoneDates, restDates = restDates),
             meditationStreak = StreakCalculator.calculate(joined, today, medDoneDates),
             deepWorkStreak = StreakCalculator.calculate(joined, today, deepDoneDates)
         )
@@ -381,7 +394,9 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         val today = b.today
         val todayIso = today.toIsoString()
         val progMap = b.progressions.associateBy { it.exerciseId }
-        val todayExercises = b.exercises.filter { it.dayOfWeek == today.weekdaySundayOne }.sortedBy { it.orderInDay }
+        val todayExercises = b.exercises
+            .filter { it.dayOfWeek == today.weekdaySundayOne && it.isActiveOn(todayIso) }
+            .sortedBy { it.orderInDay }
         val todayExLogs = b.exLogs.filter { it.date == todayIso }.associateBy { it.exerciseId }
 
         val rows = todayExercises.map { ex ->
@@ -425,7 +440,8 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
             bodyReminderDue = weightDue || heightDue,
             latestWeightKg = latestWeight?.kg,
             latestHeightCm = latestHeight?.cm,
-            hapticLevel = b.prefs.hapticLevel
+            hapticLevel = b.prefs.hapticLevel,
+            isRestDay = rows.isEmpty()
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DailyWorkUiState())
 
@@ -645,7 +661,8 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         val joined = AccendDate.parseOrNull(b.user?.joinedDate) ?: today
         val progMap = b.progressions.associateBy { it.exerciseId }
         val logsByEx = b.exLogs.groupBy { it.exerciseId }
-        b.exercises.map { ex ->
+        // Only currently-active exercises appear on the Progression screen.
+        b.exercises.filter { it.archivedOn == null }.map { ex ->
             val levels = progMap[ex.id]?.let { ProgressionLevel.parseList(it.levelsList) }.orEmpty()
             val doneLogs = logsByEx[ex.id].orEmpty().filter { it.done }
             ProgressionRowUi(
@@ -658,6 +675,32 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Current plan only (archivedOn == null, already created): per-weekday rows + EXP pool usage. */
+    val planState: StateFlow<PlanUiState> = coreBundleFlow.map { b ->
+        val todayIso = b.today.toIsoString()
+        val progMap = b.progressions.associateBy { it.exerciseId }
+        val loggedExerciseIds = b.exLogs.map { it.exerciseId }.toSet()
+        val byDay = (1..7).associateWith { dow ->
+            b.exercises
+                .filter { it.dayOfWeek == dow && it.archivedOn == null && it.createdOn <= todayIso }
+                .sortedBy { it.orderInDay }
+                .map { ex ->
+                    PlanRowUi(
+                        exercise = ex,
+                        levelsCount = progMap[ex.id]
+                            ?.let { ProgressionLevel.parseList(it.levelsList).size }
+                            ?: 1,
+                        hasLogs = ex.id in loggedExerciseIds
+                    )
+                }
+        }
+        PlanUiState(
+            exercisesByDay = byDay,
+            expUsedByDay = byDay.mapValues { (_, rows) -> rows.sumOf { it.exercise.expReward } },
+            todayDow = b.today.weekdaySundayOne
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlanUiState())
 
     val settingsState: StateFlow<SettingsUiState> = combine(
         coreBundleFlow,
@@ -763,6 +806,69 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
 
     fun snoozeProgression(id: Long) {
         viewModelScope.launch(Dispatchers.IO) { container.disciplineRepo.snoozeProgressionSuggestion(id, _today.value) }
+    }
+
+    // --- Custom training plan actions ---
+
+    fun addPlanExercise(
+        name: String,
+        muscleGroup: MuscleGroup,
+        unit: TargetUnit,
+        sets: Int,
+        targetReps: Int,
+        days: List<Int>,
+        expReward: Int,
+        isCustom: Boolean,
+        levels: List<ProgressionLevel>
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.disciplineRepo.addPlanExercise(
+                name, muscleGroup, unit, sets, targetReps, days, expReward, isCustom, levels, _today.value
+            )
+        }
+    }
+
+    fun updatePlanExercise(
+        id: Long,
+        name: String,
+        sets: Int,
+        targetReps: Int,
+        expReward: Int,
+        levels: List<ProgressionLevel>?
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.disciplineRepo.updatePlanExercise(
+                id, name, sets, targetReps, expReward, levels, _today.value
+            )
+        }
+    }
+
+    fun archiveOrDeletePlanExercise(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.disciplineRepo.archiveOrDeleteExercise(id, _today.value)
+        }
+    }
+
+    fun movePlanExercise(id: Long, up: Boolean) {
+        val dayEntry = planState.value.exercisesByDay.entries.firstOrNull { (_, rows) ->
+            rows.any { it.exercise.id == id }
+        } ?: return
+        val ids = dayEntry.value.map { it.exercise.id }.toMutableList()
+        val index = ids.indexOf(id)
+        val swapWith = if (up) index - 1 else index + 1
+        if (index < 0 || swapWith !in ids.indices) return
+        val tmp = ids[index]
+        ids[index] = ids[swapWith]
+        ids[swapWith] = tmp
+        viewModelScope.launch(Dispatchers.IO) {
+            container.disciplineRepo.reorderDay(dayEntry.key, ids, _today.value)
+        }
+    }
+
+    fun resetPlanToDefault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.disciplineRepo.resetPlanToDefault(_today.value)
+        }
     }
 
     fun saveTransaction(tx: MoneyTransactionEntity, onSaved: (Long) -> Unit) {

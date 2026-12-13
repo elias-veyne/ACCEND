@@ -102,7 +102,8 @@ data class DailyWorkUiState(
     val bodyReminderDue: Boolean = false,
     val latestWeightKg: Double? = null,
     val latestHeightCm: Double? = null,
-    val hapticLevel: HapticLevel = HapticLevel.HIGH
+    val hapticLevel: HapticLevel = HapticLevel.HIGH,
+    val isRestDay: Boolean = false
 )
 
 @Composable
@@ -238,15 +239,28 @@ fun DailyWorkScreen(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val physicalRemaining = (state.breakdown.physicalTotal - state.breakdown.physicalDone).coerceAtLeast(0)
             SectionHeaderRow(
-                title = if (isSaturday) "01 / REST & ACTIVE RECOVERY" else "01 / PHYSICAL DISCIPLINE",
-                trailing = if (physicalRemaining == 0) "COMPLETE" else "$physicalRemaining REMAINING"
+                title = when {
+                    state.isRestDay -> "01 / REST DAY"
+                    isSaturday -> "01 / REST & ACTIVE RECOVERY"
+                    else -> "01 / PHYSICAL DISCIPLINE"
+                },
+                trailing = if (state.isRestDay) "RECOVERY" else if (physicalRemaining == 0) "COMPLETE" else "$physicalRemaining REMAINING"
             )
 
             if (state.exercises.isEmpty()) {
-                EmptyStateCard(
-                    icon = Icons.Outlined.Bolt,
-                    message = "No exercises scheduled today."
-                )
+                AccendCard(modifier = Modifier.testTag("daily_rest_day_card")) {
+                    Text(
+                        text = "REST DAY",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = AccendPalette.AccentWhite
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "No training scheduled today. Recovery is part of the program — nutrition and mind protocols still count.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.textSecondary
+                    )
+                }
             } else {
                 state.exercises.forEach { row ->
                     val expanded = expandedExerciseId == row.exercise.id
@@ -289,7 +303,7 @@ fun DailyWorkScreen(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = row.exercise.muscleGroup.displayName.uppercase(),
+                                    text = "${row.exercise.muscleGroup.displayName.uppercase()} · +${row.exercise.expReward} EXP",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = c.textMuted
                                 )

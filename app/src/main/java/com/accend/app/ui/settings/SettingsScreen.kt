@@ -122,6 +122,7 @@ fun SettingsScreen(
         runwayDate: String?
     ) -> Unit,
     onSetHapticLevel: (HapticLevel) -> Unit,
+    onOpenPlan: () -> Unit,
     onOpenProgression: () -> Unit,
     onOpenBodyLogs: () -> Unit,
     onOpenDataScreen: () -> Unit,
@@ -484,6 +485,14 @@ fun SettingsScreen(
 
         // 4. TRAINING, BODY LOGS & DATA NAVIGATION
         AccendCard(contentPadding = PaddingValues(vertical = 6.dp, horizontal = 14.dp)) {
+            SettingsNavRow(
+                icon = Icons.Outlined.FitnessCenter,
+                title = "Training Plan",
+                subtitle = "Your exercises, days, sets and EXP split",
+                onClick = onOpenPlan,
+                testTag = "settings_nav_plan"
+            )
+            HorizontalDivider(color = c.borderSubtle)
             SettingsNavRow(
                 icon = Icons.Outlined.FitnessCenter,
                 title = "Progression Ladders",
