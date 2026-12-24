@@ -8,13 +8,14 @@ object Format {
     private val intFormat: NumberFormat
         get() = NumberFormat.getIntegerInstance(Locale.US)
 
-    fun npr(amount: Long, showPlus: Boolean = false): String {
+    fun money(amount: Long, currencyCode: String = "NPR", showPlus: Boolean = false): String {
         val absVal = kotlin.math.abs(amount)
         val formatted = intFormat.format(absVal)
+        val code = currencyCode.uppercase(Locale.US)
         return when {
-            amount < 0 -> "-NPR $formatted"
-            showPlus && amount > 0 -> "+NPR $formatted"
-            else -> "NPR $formatted"
+            amount < 0 -> "-$code $formatted"
+            showPlus && amount > 0 -> "+$code $formatted"
+            else -> "$code $formatted"
         }
     }
 
