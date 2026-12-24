@@ -74,6 +74,7 @@ import com.accend.app.data.prefs.AccendPrefs
 import com.accend.app.ui.components.AccendCard
 import com.accend.app.ui.components.AccendInnerBox
 import com.accend.app.ui.components.ConfirmActionDialog
+import com.accend.app.ui.components.CurrencyPickerDialog
 import com.accend.app.ui.components.NumberStepper
 import com.accend.app.ui.components.PfpAvatar
 import com.accend.app.ui.components.PrimaryWhiteButton
@@ -122,6 +123,7 @@ fun SettingsScreen(
         runwayDate: String?
     ) -> Unit,
     onSetHapticLevel: (HapticLevel) -> Unit,
+    onSetCurrency: (String) -> Unit,
     onOpenPlan: () -> Unit,
     onOpenProgression: () -> Unit,
     onOpenBodyLogs: () -> Unit,
@@ -141,6 +143,7 @@ fun SettingsScreen(
     var showReminderTimeDialog by remember { mutableStateOf(false) }
     var showTargetsEditDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showCurrencyDialog by remember { mutableStateOf(false) }
     var deleteAccountError by remember { mutableStateOf<String?>(null) }
 
     var screenSliderMin by remember(state.prefs.screenTargetMinutes) {
@@ -246,7 +249,7 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = Format.npr(state.savedJar),
+                        text = Format.money(state.savedJar, state.prefs.currencyCode),
                         style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
                         color = AccendPalette.AccentWhite
                     )
@@ -481,6 +484,31 @@ fun SettingsScreen(
                     TacticalBadge(text = "CONFIGURE", contentColor = AccendPalette.AccentWhite)
                 }
             }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = c.borderSubtle)
+            Spacer(Modifier.height(12.dp))
+
+            AccendInnerBox(
+                onClick = { showCurrencyDialog = true },
+                modifier = Modifier.testTag("settings_currency_row")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Currency", style = MaterialTheme.typography.titleMedium, color = AccendPalette.AccentWhite)
+                        Text(
+                            text = "Label shown on money amounts. Does not convert values.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.textMuted
+                        )
+                    }
+                    TacticalBadge(text = state.prefs.currencyCode, contentColor = AccendPalette.AccentWhite)
+                }
+            }
         }
 
         // 4. TRAINING, BODY LOGS & DATA NAVIGATION
@@ -661,6 +689,14 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (showCurrencyDialog) {
+        CurrencyPickerDialog(
+            currentCode = state.prefs.currencyCode,
+            onDismiss = { showCurrencyDialog = false },
+            onApply = { onSetCurrency(it) }
+        )
     }
 
     // Profile Edit Dialog
