@@ -25,6 +25,7 @@ import com.accend.app.data.db.UserEntity
 import com.accend.app.data.db.WeightLogEntity
 import com.accend.app.data.prefs.AccendPrefs
 import com.accend.app.data.prefs.PrefsRepository
+import com.accend.app.data.prefs.normalizeCurrencyCodeOrNpr
 import com.accend.app.data.repo.SeedRepository
 import com.accend.app.domain.DayEvaluator
 import com.accend.app.util.AccendDate
@@ -136,6 +137,7 @@ class ExportImportManager(
                 put("readingTarget", prefs.readingTarget)
                 put("deepWorkDefault", prefs.deepWorkDefaultMinutes)
                 put("savePercent", prefs.savePercent)
+                put("currencyCode", prefs.currencyCode)
                 put("notifText2DayMiss", prefs.notifText2DayMiss)
                 put("dailyReminderTime", prefs.dailyReminderTime)
                 put("weightGoal", prefs.weightGoalKg.toDouble())
@@ -559,6 +561,7 @@ class ExportImportManager(
                     readingTarget = p.optInt("readingTarget", 1),
                     deepWorkDefaultMinutes = p.optInt("deepWorkDefault", 30),
                     savePercent = p.optInt("savePercent", 40),
+                    currencyCode = normalizeCurrencyCodeOrNpr(p.optString("currencyCode", "NPR")),
                     notifText2DayMiss = p.optString("notifText2DayMiss", AppConfig.DEFAULT_TWO_DAY_MISS_TEXT),
                     dailyReminderTime = p.optString("dailyReminderTime", "20:00"),
                     weightGoalKg = p.optDouble("weightGoal", 75.0).toFloat(),
@@ -607,6 +610,7 @@ class ExportImportManager(
         }
         prefsRepo.clearEvaluatorState()
         prefsRepo.setPlanSeeded(true)
+        prefsRepo.setCurrencyCode("NPR")
         evaluator.catchUp()
         NotificationScheduler.sync(context, prefsRepo.getSnapshot())
     }

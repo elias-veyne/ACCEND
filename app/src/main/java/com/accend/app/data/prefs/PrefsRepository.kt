@@ -14,8 +14,22 @@ import com.accend.app.util.HapticLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.Locale
 
 private val Context.accendDataStore: DataStore<Preferences> by preferencesDataStore(name = "accend_prefs")
+
+val CURRENCY_PRESETS = listOf(
+    "NPR", "INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "SGD", "JPY"
+)
+
+fun normalizeCurrencyCode(raw: String?): String? {
+    val code = raw?.trim()?.uppercase(Locale.US) ?: return null
+    if (code.length !in 2..4) return null
+    if (!code.all { it in 'A'..'Z' }) return null
+    return code
+}
+
+fun normalizeCurrencyCodeOrNpr(raw: String?): String = normalizeCurrencyCode(raw) ?: "NPR"
 
 data class AccendPrefs(
     val onboarded: Boolean = false,
@@ -23,6 +37,7 @@ data class AccendPrefs(
     val readingTarget: Int = 1,
     val deepWorkDefaultMinutes: Int = 30,
     val savePercent: Int = 40,
+    val currencyCode: String = "NPR",
     val notifText2DayMiss: String = AppConfig.DEFAULT_TWO_DAY_MISS_TEXT,
     val dailyReminderTime: String = "20:00",
     val weightGoalKg: Float = 75f,
@@ -48,6 +63,7 @@ class PrefsRepository(private val context: Context) {
         val READING_TARGET = intPreferencesKey("readingTarget")
         val DEEP_WORK_DEFAULT = intPreferencesKey("deepWorkDefault")
         val SAVE_PERCENT = intPreferencesKey("savePercent")
+        val CURRENCY_CODE = stringPreferencesKey("currencyCode")
         val NOTIF_TEXT_2DAY_MISS = stringPreferencesKey("notifText2DayMiss")
         val DAILY_REMINDER_TIME = stringPreferencesKey("dailyReminderTime")
         val WEIGHT_GOAL = floatPreferencesKey("weightGoal")
@@ -70,6 +86,7 @@ class PrefsRepository(private val context: Context) {
             readingTarget = (p[Keys.READING_TARGET] ?: 1).coerceAtLeast(1),
             deepWorkDefaultMinutes = p[Keys.DEEP_WORK_DEFAULT] ?: 30,
             savePercent = (p[Keys.SAVE_PERCENT] ?: 40).coerceIn(0, 100),
+            currencyCode = normalizeCurrencyCodeOrNpr(p[Keys.CURRENCY_CODE]),
             notifText2DayMiss = p[Keys.NOTIF_TEXT_2DAY_MISS]?.ifBlank { AppConfig.DEFAULT_TWO_DAY_MISS_TEXT }
                 ?: AppConfig.DEFAULT_TWO_DAY_MISS_TEXT,
             dailyReminderTime = p[Keys.DAILY_REMINDER_TIME] ?: "20:00",
@@ -96,6 +113,11 @@ class PrefsRepository(private val context: Context) {
 
     suspend fun setPlanSeeded(value: Boolean) {
         context.accendDataStore.edit { it[Keys.PLAN_SEEDED] = value }
+    }
+
+    suspend fun setCurrencyCode(code: String) {
+        val normalized = normalizeCurrencyCode(code) ?: return
+        context.accendDataStore.edit { it[Keys.CURRENCY_CODE] = normalized }
     }
 
     /** Versioned, per-UID flag: v2 republishes profiles that stored a Storage URL in v1. */
@@ -182,6 +204,7 @@ class PrefsRepository(private val context: Context) {
             p[Keys.READING_TARGET] = prefs.readingTarget
             p[Keys.DEEP_WORK_DEFAULT] = prefs.deepWorkDefaultMinutes
             p[Keys.SAVE_PERCENT] = prefs.savePercent
+            p[Keys.CURRENCY_CODE] = normalizeCurrencyCodeOrNpr(prefs.currencyCode)
             p[Keys.NOTIF_TEXT_2DAY_MISS] = prefs.notifText2DayMiss
             p[Keys.DAILY_REMINDER_TIME] = prefs.dailyReminderTime
             p[Keys.WEIGHT_GOAL] = prefs.weightGoalKg
