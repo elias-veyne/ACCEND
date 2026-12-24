@@ -645,6 +645,7 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
             balance = sum.balance,
             savedJar = sum.savedJar,
             savePercent = prefs.savePercent,
+            currencyCode = prefs.currencyCode,
             funThisWeek = funPair.first,
             funLastWeek = funPair.second,
             totalSkillHours = skillTriple.first,
@@ -1004,6 +1005,10 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setHapticLevel(level: HapticLevel) {
         viewModelScope.launch(Dispatchers.IO) { container.prefsRepo.setHapticLevel(level) }
+    }
+
+    fun setCurrencyCode(code: String) {
+        viewModelScope.launch(Dispatchers.IO) { container.prefsRepo.setCurrencyCode(code) }
     }
 
     fun syncSchedulesNow() {

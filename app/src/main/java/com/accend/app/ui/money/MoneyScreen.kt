@@ -70,6 +70,7 @@ import com.accend.app.data.db.MoneyTransactionEntity
 import com.accend.app.data.db.SkillLogEntity
 import com.accend.app.ui.components.AccendCard
 import com.accend.app.ui.components.AccendInnerBox
+import com.accend.app.ui.components.CurrencyPickerDialog
 import com.accend.app.ui.components.EmptyStateCard
 import com.accend.app.ui.components.PrimaryWhiteButton
 import com.accend.app.ui.components.SecondaryDarkButton
@@ -85,6 +86,7 @@ data class MoneyUiState(
     val balance: Long = 0L,
     val savedJar: Long = 0L,
     val savePercent: Int = 40,
+    val currencyCode: String = "NPR",
     val funThisWeek: Long = 0L,
     val funLastWeek: Long = 0L,
     val totalSkillHours: Double = 0.0,
@@ -122,12 +124,14 @@ fun MoneyScreen(
     onMoveSavings: (amount: Long, direction: String, linkedTxId: Long?) -> Unit,
     onAddSkillHours: (hours: Double, tag: String) -> Unit,
     onDeleteSkillLog: (SkillLogEntity) -> Unit,
+    onSetCurrency: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = AccendThemeTokens.colors
 
     var editingTx by remember { mutableStateOf<MoneyTransactionEntity?>(null) }
+    var showCurrencyDialog by remember { mutableStateOf(false) }
     var showAddTxSheet by remember { mutableStateOf(false) }
     var addTxInitialType by remember { mutableStateOf("IN") }
 
@@ -159,14 +163,17 @@ fun MoneyScreen(
                         color = c.textMuted
                     )
                     TacticalBadge(
-                        text = "NPR LEDGER",
+                        text = "${state.currencyCode} LEDGER",
+                        modifier = Modifier
+                            .clickable { showCurrencyDialog = true }
+                            .testTag("money_currency_chip"),
                         contentColor = AccendPalette.AccentWhite
                     )
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = "NPR ",
+                        text = "${state.currencyCode} ",
                         style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
                         color = c.textMuted,
                         modifier = Modifier.padding(bottom = 6.dp)
@@ -266,7 +273,7 @@ fun MoneyScreen(
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = Format.npr(state.savedJar),
+                        text = Format.money(state.savedJar, state.currencyCode),
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.ExtraBold
@@ -323,12 +330,12 @@ fun MoneyScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = Format.npr(state.funThisWeek),
+                                text = Format.money(state.funThisWeek, state.currencyCode),
                                 style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
                                 color = AccendPalette.AccentWhite
                             )
                             Text(
-                                text = "Previous week: ${Format.npr(state.funLastWeek)}",
+                                text = "Previous week: ${Format.money(state.funLastWeek, state.currencyCode)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.textMuted
                             )
@@ -417,6 +424,14 @@ fun MoneyScreen(
                             text = "TRANSACTION LEDGER",
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
                             color = c.textSecondary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TacticalBadge(
+                            text = state.currencyCode,
+                            modifier = Modifier
+                                .clickable { showCurrencyDialog = true }
+                                .testTag("money_currency_chip_ledger"),
+                            contentColor = AccendPalette.AccentWhite
                         )
                     }
                     Text(
@@ -515,7 +530,7 @@ fun MoneyScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = if (isIn) Format.npr(tx.amount, showPlus = true) else Format.npr(-tx.amount),
+                                            text = if (isIn) Format.money(tx.amount, state.currencyCode, showPlus = true) else Format.money(-tx.amount, state.currencyCode),
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontFamily = MonoFontFamily,
                                                 fontWeight = FontWeight.Bold
@@ -573,12 +588,21 @@ fun MoneyScreen(
         }
     }
 
+    if (showCurrencyDialog) {
+        CurrencyPickerDialog(
+            currentCode = state.currencyCode,
+            onDismiss = { showCurrencyDialog = false },
+            onApply = { onSetCurrency(it) }
+        )
+    }
+
     // Add / Edit Transaction Modal Sheet
     if (showAddTxSheet) {
         AddTransactionSheet(
             initial = editingTx,
             initialType = addTxInitialType,
             today = state.today,
+            currencyCode = state.currencyCode,
             onDismiss = { showAddTxSheet = false },
             onSave = { tx ->
                 val isNew = editingTx == null
@@ -611,7 +635,7 @@ fun MoneyScreen(
             ) {
                 Text("DISCIPLINE VAULT RULE", style = MaterialTheme.typography.labelMedium, color = c.textMuted)
                 Text(
-                    text = "Move ${Format.npr(suggestedAmount)} to your jar?",
+                    text = "Move ${Format.money(suggestedAmount, state.currencyCode)} to your jar?",
                     style = MaterialTheme.typography.headlineMedium,
                     color = AccendPalette.AccentWhite
                 )
@@ -713,14 +737,14 @@ fun MoneyScreen(
                     color = AccendPalette.AccentWhite
                 )
                 Text(
-                    text = "Available: ${Format.npr(maxAllowed)}",
+                    text = "Available: ${Format.money(maxAllowed, state.currencyCode)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.textSecondary
                 )
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) amountInput = it },
-                    label = { Text("Amount (NPR)") },
+                    onValueChange = { if (it.length <= 9 && it.all(Char::isDigit)) amountInput = it },
+                    label = { Text("Amount (${state.currencyCode})") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -732,7 +756,7 @@ fun MoneyScreen(
                         val amt = amountInput.toLongOrNull() ?: 0L
                         when {
                             amt <= 0L -> onShowMessage("Enter an amount greater than 0.")
-                            amt > maxAllowed -> onShowMessage("Amount exceeds available ${Format.npr(maxAllowed)}.")
+                            amt > maxAllowed -> onShowMessage("Amount exceeds available ${Format.money(maxAllowed, state.currencyCode)}.")
                             else -> {
                                 onMoveSavings(amt, direction, null)
                                 showJarSheet = null
@@ -864,6 +888,7 @@ private fun AddTransactionSheet(
     initial: MoneyTransactionEntity?,
     initialType: String,
     today: AccendDate,
+    currencyCode: String,
     onDismiss: () -> Unit,
     onSave: (MoneyTransactionEntity) -> Unit
 ) {
@@ -926,8 +951,8 @@ private fun AddTransactionSheet(
 
             OutlinedTextField(
                 value = amountStr,
-                onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) amountStr = it },
-                label = { Text("Amount (Whole NPR)") },
+                onValueChange = { if (it.length <= 9 && it.all(Char::isDigit)) amountStr = it },
+                label = { Text("Amount (Whole $currencyCode)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
@@ -1012,7 +1037,7 @@ private fun AddTransactionSheet(
                     val amount = amountStr.toLongOrNull() ?: 0L
                     val parsedDate = AccendDate.parseOrNull(dateIso)
                     when {
-                        amount <= 0L || amount > 99_999_999L -> errorMsg = "Enter a valid NPR amount (1 to 99,999,999)."
+                        amount <= 0L || amount > 999_999_999L -> errorMsg = "Enter a valid $currencyCode amount (1 to 999,999,999)."
                         parsedDate == null || parsedDate > today -> errorMsg = "Date cannot be in the future."
                         else -> {
                             onSave(

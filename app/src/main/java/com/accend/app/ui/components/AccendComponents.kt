@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,12 +54,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.accend.app.R
+import com.accend.app.data.prefs.CURRENCY_PRESETS
+import com.accend.app.data.prefs.normalizeCurrencyCode
 import com.accend.app.ui.theme.AccendPalette
 import com.accend.app.ui.theme.AccendThemeTokens
 import com.accend.app.ui.theme.MonoFontFamily
@@ -904,6 +910,93 @@ fun ConfirmActionDialog(
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(confirmText.uppercase(), style = MaterialTheme.typography.labelMedium)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("CANCEL", color = c.textSecondary, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    )
+}
+
+@Composable
+fun CurrencyPickerDialog(
+    currentCode: String,
+    onDismiss: () -> Unit,
+    onApply: (String) -> Unit
+) {
+    val c = AccendThemeTokens.colors
+    val isCustomCurrent = currentCode !in CURRENCY_PRESETS
+    var selectedCode by remember { mutableStateOf(if (isCustomCurrent) "Custom" else currentCode) }
+    var customCode by remember { mutableStateOf(if (isCustomCurrent) currentCode else "") }
+    val isCustom = selectedCode == "Custom"
+    val resolved = if (isCustom) normalizeCurrencyCode(customCode) else normalizeCurrencyCode(selectedCode)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceElevated,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text("Currency", style = MaterialTheme.typography.titleLarge, color = AccendPalette.AccentWhite)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    (CURRENCY_PRESETS + "Custom").forEach { code ->
+                        val active = selectedCode == code
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) AccendPalette.AccentWhite else c.surfaceInner)
+                                .border(1.dp, if (active) AccendPalette.AccentWhite else c.borderStrong, RoundedCornerShape(10.dp))
+                                .clickable { selectedCode = code }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = code.uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) AccendPalette.OnAccentWhite else c.textSecondary
+                            )
+                        }
+                    }
+                }
+                if (isCustom) {
+                    OutlinedTextField(
+                        value = customCode,
+                        onValueChange = { value ->
+                            customCode = value.uppercase().filter { it in 'A'..'Z' }.take(4)
+                        },
+                        label = { Text("Custom code (2–4 letters A-Z)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+                Text(
+                    text = "Changing currency relabels your existing amounts. It does not convert them.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textMuted
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = resolved != null,
+                onClick = {
+                    resolved?.let { onApply(it) }
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccendPalette.AccentWhite,
+                    contentColor = AccendPalette.OnAccentWhite
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("SAVE", style = MaterialTheme.typography.labelMedium)
             }
         },
         dismissButton = {

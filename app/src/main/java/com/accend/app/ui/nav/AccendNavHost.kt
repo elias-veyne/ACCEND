@@ -435,6 +435,7 @@ fun AccendNavHost(
                             showMessage("Skill hours banked.")
                         },
                         onDeleteSkillLog = { viewModel.deleteSkillLog(it) },
+                        onSetCurrency = { viewModel.setCurrencyCode(it) },
                         onShowMessage = { showMessage(it) }
                     )
                 }
@@ -457,6 +458,7 @@ fun AccendNavHost(
                             viewModel.updateTargets(sc, rd, dw, sp, wg, hg, rw)
                         },
                         onSetHapticLevel = { viewModel.setHapticLevel(it) },
+                        onSetCurrency = { viewModel.setCurrencyCode(it) },
                         onOpenPlan = { navController.navigate(Routes.SETTINGS_PLAN) },
                         onOpenProgression = { navController.navigate(Routes.PROGRESSION) },
                         onOpenBodyLogs = { navController.navigate(Routes.SETTINGS_BODY) },
