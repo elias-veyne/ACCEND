@@ -467,23 +467,28 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
                 volByGroup[grp] = (volByGroup[grp] ?: 0.0) + log.volumeSnapshot
             }
         }
-        // Fixed scale keeps a single small workout from looking like a 100% spike.
-        val radarScale = VolumeCalculator.RADAR_MAX_VOLUME
-        val radar9 = VolumeCalculator.radarGroups.map { g ->
-            val v = volByGroup[g] ?: 0.0
-            RadarAxisPoint(g.shortLabel, (v / radarScale).toFloat().coerceIn(0f, 1f), v)
+        // Normalize each radar against its own strongest axis, floored so a single
+        // small session never looks like a full 100% spike.
+        val raw9 = VolumeCalculator.radarGroups.map { g -> g.shortLabel to (volByGroup[g] ?: 0.0) }
+        val max9 = raw9.maxOfOrNull { it.second } ?: 0.0
+        val radar9 = raw9.map { (label, v) ->
+            RadarAxisPoint(label, VolumeCalculator.radarNormalize(v, max9), v)
         }
         // Executive 4-cardinal radar (CHEST/PUSH, BACK/PULL, LEGS, CORE) matching screen__2
         val chestVol = (volByGroup[MuscleGroup.CHEST_PUSH] ?: 0.0) + (volByGroup[MuscleGroup.TRICEPS] ?: 0.0) + (volByGroup[MuscleGroup.SHOULDERS] ?: 0.0)
         val backVol = (volByGroup[MuscleGroup.BACK_PULL] ?: 0.0) + (volByGroup[MuscleGroup.BICEPS] ?: 0.0) + (volByGroup[MuscleGroup.NECK] ?: 0.0)
         val legsVol = volByGroup[MuscleGroup.LEGS] ?: 0.0
         val coreVol = (volByGroup[MuscleGroup.CORE] ?: 0.0) + (volByGroup[MuscleGroup.FOREARMS] ?: 0.0)
-        val radar4 = listOf(
-            RadarAxisPoint("CHEST", (chestVol / radarScale).toFloat().coerceIn(0f, 1f), chestVol),
-            RadarAxisPoint("BACK", (backVol / radarScale).toFloat().coerceIn(0f, 1f), backVol),
-            RadarAxisPoint("LEGS", (legsVol / radarScale).toFloat().coerceIn(0f, 1f), legsVol),
-            RadarAxisPoint("CORE", (coreVol / radarScale).toFloat().coerceIn(0f, 1f), coreVol)
+        val raw4 = listOf(
+            "CHEST" to chestVol,
+            "BACK" to backVol,
+            "LEGS" to legsVol,
+            "CORE" to coreVol
         )
+        val max4 = raw4.maxOfOrNull { it.second } ?: 0.0
+        val radar4 = raw4.map { (label, v) ->
+            RadarAxisPoint(label, VolumeCalculator.radarNormalize(v, max4), v)
+        }
         val totalVol30 = volByGroup.values.sum()
         val peakGroup = radar9.maxByOrNull { it.rawVolume }?.takeIf { it.rawVolume > 0.0 }?.label ?: "—"
 

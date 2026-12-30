@@ -96,8 +96,7 @@ class PrefsRepository(private val context: Context) {
             notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true,
             dailyReminderEnabled = p[Keys.DAILY_REMINDER_ENABLED] ?: true,
             missAlertEnabled = p[Keys.MISS_ALERT_ENABLED] ?: true,
-            hapticLevel = runCatching { HapticLevel.valueOf(p[Keys.HAPTIC_LEVEL] ?: "HIGH") }
-                .getOrDefault(HapticLevel.HIGH),
+            hapticLevel = HapticLevel.HIGH,
             planSeeded = p[Keys.PLAN_SEEDED] ?: false,
             lastEvaluatedDate = p[Keys.LAST_EVALUATED_DATE],
             miss2Armed = p[Keys.MISS2_ARMED] ?: true,

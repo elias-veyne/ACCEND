@@ -122,7 +122,6 @@ fun SettingsScreen(
         heightCm: Int?,
         runwayDate: String?
     ) -> Unit,
-    onSetHapticLevel: (HapticLevel) -> Unit,
     onSetCurrency: (String) -> Unit,
     onOpenPlan: () -> Unit,
     onOpenProgression: () -> Unit,
@@ -547,86 +546,12 @@ fun SettingsScreen(
             )
         }
 
-        // 5. HARDWARE & SENSORY SINK (matches screen__4__89edfdfc.png)
-        SectionHeaderRow(
-            title = "HARDWARE & SENSORY SINK",
-            trailing = "TACTICAL",
-            leadingIcon = Icons.Outlined.Tune
-        )
-        AccendCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Haptic Feedback Intensity", style = MaterialTheme.typography.titleMedium, color = AccendPalette.AccentWhite)
-                Text("TACTICAL GRADE", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(c.surfaceInner)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    HapticLevel.LOW to "LOW",
-                    HapticLevel.MEDIUM to "MEDIUM",
-                    HapticLevel.HIGH to "HIGH TACTICAL"
-                ).forEach { (lvl, label) ->
-                    val selected = state.prefs.hapticLevel == lvl
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) AccendPalette.AccentWhite else c.surfaceInner)
-                            .clickable {
-                                Haptics.tick(view, lvl)
-                                onSetHapticLevel(lvl)
-                            }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (selected) AccendPalette.OnAccentWhite else c.textMuted
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            AccendInnerBox {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.DarkMode, null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text("Dark Mode Lock", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                            Text("Non-negotiable high-contrast telemetry", style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Lock, null, tint = c.textMuted, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("ALWAYS ON", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
-                    }
-                }
-            }
-        }
-
         // SAVE CTA & RESET LINK (matches screen__4__89edfdfc.png)
         PrimaryWhiteButton(
             text = "SAVE DISCIPLINE PROTOCOL",
             icon = Icons.Outlined.Save,
             onClick = {
-                Haptics.heavy(view, state.prefs.hapticLevel)
+                Haptics.heavy(view, HapticLevel.HIGH)
                 onSaveProtocolConfirmed()
             },
             testTag = "settings_save_protocol_button"

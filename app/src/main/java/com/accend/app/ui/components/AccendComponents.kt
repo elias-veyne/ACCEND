@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -61,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,8 +75,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -84,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -96,6 +102,7 @@ import com.accend.app.ui.theme.MonoFontFamily
 import com.accend.app.util.HapticLevel
 import com.accend.app.util.Haptics
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun AccendTopBar(
@@ -213,7 +220,14 @@ fun AccendBottomBar(
     onSelectTab: (MainTab) -> Unit
 ) {
     val c = AccendThemeTokens.colors
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val tabCount = MainTab.entries.size
     val selectedIndex = MainTab.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragIndex by remember { mutableStateOf<Int?>(null) }
+    val dragging = dragIndex != null
 
     Column(
         modifier = Modifier
@@ -244,24 +258,86 @@ fun AccendBottomBar(
                     )
                 )
         )
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val horizontalPadding = 6.dp
-            val tabWidth = (maxWidth - horizontalPadding * 2) / MainTab.entries.size
-            val indicatorX by animateDpAsState(
-                targetValue = horizontalPadding + tabWidth * selectedIndex.toFloat() + (tabWidth - 56.dp) / 2,
-                animationSpec = spring(
-                    dampingRatio = 0.8f,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "nav_glass_indicator_x"
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(selectedIndex, hapticLevel, density) {
+                    val paddingPx = with(density) { 6.dp.toPx() }
+                    val tabWidthPx = (size.width - paddingPx * 2f) / tabCount
+                    fun indexFor(x: Float): Int =
+                        ((x - paddingPx) / tabWidthPx).roundToInt().coerceIn(0, tabCount - 1)
 
-            // ONE shared glass indicator sliding between tabs (behind the icons/labels).
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorX, y = 8.dp)
-                    .width(56.dp)
-                    .height(32.dp)
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragX = offset.x
+                            dragIndex = indexFor(offset.x)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            dragX = change.position.x
+                            val next = indexFor(change.position.x)
+                            if (next != dragIndex) {
+                                if (dragIndex != null) Haptics.tick(view, hapticLevel)
+                                dragIndex = next
+                            }
+                        },
+                        onDragEnd = {
+                            val target = dragIndex
+                            dragIndex = null
+                            // Heavy screens only open on release, never mid-drag.
+                            if (target != null && target != selectedIndex) {
+                                onSelectTab(MainTab.entries[target])
+                            }
+                        },
+                        onDragCancel = {
+                            dragIndex = null
+                        }
+                    )
+                }
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val horizontalPadding = 6.dp
+                val pillWidth = 56.dp
+                val paddingPx = with(density) { horizontalPadding.toPx() }
+                val pillHalfWidthPx = with(density) { pillWidth.toPx() / 2f }
+                val tabWidthPx = with(density) { maxWidth.toPx() - paddingPx * 2f } / tabCount
+                fun centerAt(index: Int) = paddingPx + tabWidthPx * (index + 0.5f)
+
+                val pillTargetX = if (dragging) {
+                    dragX.coerceIn(centerAt(0), centerAt(tabCount - 1))
+                } else {
+                    centerAt(selectedIndex)
+                }
+                val animatedPillX by animateFloatAsState(
+                    targetValue = pillTargetX,
+                    animationSpec = spring<Float>(
+                        dampingRatio = if (dragging) 1f else 0.72f,
+                        stiffness = if (dragging) 1500f else 420f
+                    ),
+                    label = "nav_glass_indicator_x"
+                )
+                val stretchSpec = spring<Float>(dampingRatio = 0.8f, stiffness = 500f)
+                val pillScaleX by animateFloatAsState(
+                    targetValue = if (dragging) 1.18f else 1f,
+                    animationSpec = stretchSpec,
+                    label = "nav_glass_scale_x"
+                )
+                val pillScaleY by animateFloatAsState(
+                    targetValue = if (dragging) 1.09f else 1f,
+                    animationSpec = stretchSpec,
+                    label = "nav_glass_scale_y"
+                )
+                val pillTopPx = with(density) { 8.dp.toPx() }.roundToInt()
+
+                // ONE shared glass indicator sliding between tabs (behind the icons/labels).
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((animatedPillX - pillHalfWidthPx).roundToInt(), pillTopPx) }
+                        .graphicsLayer {
+                            scaleX = pillScaleX
+                            scaleY = pillScaleY
+                        }
+                        .width(pillWidth)
+                        .height(32.dp)
                     .drawBehind {
                         // Soft white glow.
                         drawRoundRect(
@@ -310,10 +386,10 @@ fun AccendBottomBar(
                     .padding(horizontal = horizontalPadding, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MainTab.entries.forEach { tab ->
+                MainTab.entries.forEachIndexed { index, tab ->
                     NavTabItem(
                         tab = tab,
-                        selected = currentRoute == tab.route,
+                        selected = index == (dragIndex ?: selectedIndex),
                         hasBadge = tab == MainTab.SETTINGS && hasProgressionBadge,
                         hapticLevel = hapticLevel,
                         modifier = Modifier.weight(1f),

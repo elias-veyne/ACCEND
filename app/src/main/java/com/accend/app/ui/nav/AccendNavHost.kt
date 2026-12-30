@@ -3,6 +3,7 @@ package com.accend.app.ui.nav
 import android.content.Intent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -59,6 +61,12 @@ import com.accend.app.ui.timers.MeditationScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val TabSlideSpring = spring<IntOffset>(
+    dampingRatio = 0.9f,
+    stiffness = 380f,
+    visibilityThreshold = IntOffset.VisibilityThreshold
+)
 
 object Routes {
     const val SPLASH = "splash"
@@ -192,10 +200,10 @@ fun AccendNavHost(
                     val toIdx = tabIndexOf(targetState.destination.route)
                     when {
                         fromIdx >= 0 && toIdx >= 0 -> {
-                            val forward = toIdx > fromIdx
-                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
-                                if (forward) off / 10 else -off / 10
-                            } + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                            val toRight = toIdx > fromIdx
+                            slideInHorizontally(TabSlideSpring) { width ->
+                                if (toRight) width else -width
+                            }
                         }
                         isSubScreen(targetState.destination.route) ->
                             slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 8 } +
@@ -208,10 +216,10 @@ fun AccendNavHost(
                     val toIdx = tabIndexOf(targetState.destination.route)
                     when {
                         fromIdx >= 0 && toIdx >= 0 -> {
-                            val forward = toIdx > fromIdx
-                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
-                                if (forward) -off / 10 else off / 10
-                            } + fadeOut(tween(240, easing = FastOutSlowInEasing))
+                            val toRight = toIdx > fromIdx
+                            slideOutHorizontally(TabSlideSpring) { width ->
+                                if (toRight) -width else width
+                            }
                         }
                         isSubScreen(initialState.destination.route) ->
                             slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } +
@@ -224,10 +232,10 @@ fun AccendNavHost(
                     val toIdx = tabIndexOf(targetState.destination.route)
                     when {
                         fromIdx >= 0 && toIdx >= 0 -> {
-                            val backward = toIdx < fromIdx
-                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
-                                if (backward) -off / 10 else off / 10
-                            } + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                            val toRight = toIdx > fromIdx
+                            slideInHorizontally(TabSlideSpring) { width ->
+                                if (toRight) width else -width
+                            }
                         }
                         isSubScreen(initialState.destination.route) || isSubScreen(targetState.destination.route) ->
                             slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } +
@@ -240,10 +248,10 @@ fun AccendNavHost(
                     val toIdx = tabIndexOf(targetState.destination.route)
                     when {
                         fromIdx >= 0 && toIdx >= 0 -> {
-                            val backward = toIdx < fromIdx
-                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { off ->
-                                if (backward) off / 10 else -off / 10
-                            } + fadeOut(tween(240, easing = FastOutSlowInEasing))
+                            val toRight = toIdx > fromIdx
+                            slideOutHorizontally(TabSlideSpring) { width ->
+                                if (toRight) -width else width
+                            }
                         }
                         isSubScreen(initialState.destination.route) || isSubScreen(targetState.destination.route) ->
                             slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 8 } +
@@ -457,7 +465,6 @@ fun AccendNavHost(
                         onUpdateTargets = { sc, rd, dw, sp, wg, hg, rw ->
                             viewModel.updateTargets(sc, rd, dw, sp, wg, hg, rw)
                         },
-                        onSetHapticLevel = { viewModel.setHapticLevel(it) },
                         onSetCurrency = { viewModel.setCurrencyCode(it) },
                         onOpenPlan = { navController.navigate(Routes.SETTINGS_PLAN) },
                         onOpenProgression = { navController.navigate(Routes.PROGRESSION) },
