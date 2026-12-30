@@ -1,6 +1,6 @@
 package com.accend.app.ui.analysis
 
-import androidx.compose.animation.animateDpAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -55,7 +55,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.roundToPx
 import androidx.compose.ui.unit.sp
 import com.accend.app.data.repo.DayDetailSnapshot
 import com.accend.app.ui.charts.ContributionGrid
@@ -149,7 +148,7 @@ fun AnalysisScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(indicatorX.roundToPx(), 0) }
+                        .offset { IntOffset(indicatorX.roundToInt(), 0) }
                         .width(segmentWidth)
                         .height(32.dp)
                         .clip(RoundedCornerShape(10.dp))

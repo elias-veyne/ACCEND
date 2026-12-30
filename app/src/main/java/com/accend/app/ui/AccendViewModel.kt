@@ -470,8 +470,6 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         }
         // Planned volume per exercise per window date, then bump up to a done log when
         // the user leveled up so obtained never exceeds potential.
-        val doneKeys = b.exLogs.filter { it.done && it.date >= radarStart }
-            .associateTo(mutableSetOf()) { it.exerciseId to it.date }
         val potentialByGroup = mutableMapOf<MuscleGroup, Double>()
         datesWindow.forEach { d ->
             val iso = d.toIsoString()

@@ -42,8 +42,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.DashEffect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -305,7 +305,13 @@ fun MuscleRadarChart(
                 .height(250.dp),
             contentAlignment = Alignment.Center
         ) {
-            RadarCanvas(axes, maxPotential, count, animProgress)
+            RadarCanvas(axes, maxPotential, count, animProgress, Modifier.fillMaxSize().padding(32.dp))
+            if (axes.size == 4) {
+                RadarCardinalLabel(axes[0], Modifier.align(Alignment.TopCenter))
+                RadarCardinalLabel(axes[1], Modifier.align(Alignment.CenterEnd))
+                RadarCardinalLabel(axes[2], Modifier.align(Alignment.BottomCenter))
+                RadarCardinalLabel(axes[3], Modifier.align(Alignment.CenterStart))
+            }
         }
     }
 }
@@ -315,7 +321,8 @@ private fun RadarCanvas(
     axes: List<RadarAxisPoint>,
     maxPotential: Double,
     count: Int,
-    animProgress: Float
+    animProgress: Float,
+    canvasModifier: Modifier
 ) {
     val obtainedMags = axes.map { a ->
         val target = (a.obtained / maxPotential).coerceIn(0.0, 1.0).toFloat()
@@ -336,7 +343,7 @@ private fun RadarCanvas(
     val obtainedValues = obtainedMags.map { it.value }
     val potentialValues = potentialMags.map { it.value }
 
-    Canvas(modifier = Modifier.fillMaxSize().padding(32.dp)) {
+    Canvas(modifier = canvasModifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val radius = size.minDimension / 2f
         val rings = 4
@@ -393,7 +400,7 @@ private fun RadarCanvas(
         drawPath(
             path = potentialPath,
             color = Color.White.copy(alpha = 0.35f),
-            style = Stroke(width = 1.dp.toPx(), pathEffect = DashEffect(8f.toPx(), 6f.toPx()))
+            style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.DashEffect(floatArrayOf(8f.toPx(), 6f.toPx()), 0f))
         )
 
         // Obtained polygon on top (same look as before).
@@ -435,13 +442,6 @@ private fun RadarCanvas(
             drawCircle(color = AccendPalette.AccentWhite, radius = 4.dp.toPx(), center = pt)
             drawCircle(color = AccendPalette.BgBase, radius = 1.8.dp.toPx(), center = pt)
         }
-    }
-
-    if (axes.size == 4) {
-        RadarCardinalLabel(axes[0], Modifier.align(Alignment.TopCenter))
-        RadarCardinalLabel(axes[1], Modifier.align(Alignment.CenterEnd))
-        RadarCardinalLabel(axes[2], Modifier.align(Alignment.BottomCenter))
-        RadarCardinalLabel(axes[3], Modifier.align(Alignment.CenterStart))
     }
 }
 
