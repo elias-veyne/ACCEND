@@ -1,9 +1,8 @@
 package com.accend.app.ui.charts
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,12 +44,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +59,7 @@ import com.accend.app.ui.theme.AccendPalette
 import com.accend.app.ui.theme.AccendThemeTokens
 import com.accend.app.ui.theme.MonoFontFamily
 import com.accend.app.util.AccendDate
+import com.accend.app.util.Format
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -275,6 +278,8 @@ fun ContributionGrid(
     }
 }
 
+private const val RADAR_MIN_RADIUS = 0.06f
+
 data class RadarAxisPoint(
     val label: String,
     val obtained: Double,
@@ -284,184 +289,219 @@ data class RadarAxisPoint(
 @Composable
 fun MuscleRadarChart(
     axes: List<RadarAxisPoint>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playIntro: Boolean = true
 ) {
     if (axes.size < 3) return
-    val maxPotential = axes.maxOfOrNull { it.potential } ?: 0.0
-    if (maxPotential <= 0.0) return
-    var animStarted by remember { mutableStateOf(false) }
+    var animStarted by remember { mutableStateOf(!playIntro) }
     LaunchedEffect(Unit) { animStarted = true }
-    val animProgress by animateFloatAsState(
+    val introProgress by animateFloatAsState(
         targetValue = if (animStarted) 1f else 0f,
         animationSpec = tween(700, easing = FastOutSlowInEasing),
-        label = "radar_progress"
+        label = "radar_intro"
     )
 
-    // Axis count changes (4 <-> 9 toggle) crossfade instead of morphing.
-    Crossfade(targetState = axes.size, label = "radar_axis_count") { count ->
+    val count = axes.size
+    val maxPotential = axes.maxOfOrNull { it.potential }?.takeIf { it > 0.0 } ?: 1.0
+
+    key(count) {
+        val animatedObtained = axes.mapIndexed { i, axis ->
+            val target = (axis.obtained / maxPotential).toFloat().coerceIn(RADAR_MIN_RADIUS, 1f)
+            animateFloatAsState(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                label = "radar_obtained_$i"
+            ).value
+        }
+        val animatedPotential = axes.mapIndexed { i, axis ->
+            val target = (axis.potential / maxPotential).toFloat().coerceIn(RADAR_MIN_RADIUS, 1f)
+            animateFloatAsState(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                label = "radar_potential_$i"
+            ).value
+        }
+
+        val isFourAxis = count == 4
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .height(250.dp),
+                .height(if (isFourAxis) 270.dp else 250.dp),
             contentAlignment = Alignment.Center
         ) {
-            RadarCanvas(axes, maxPotential, count, animProgress, Modifier.fillMaxSize().padding(32.dp))
-            if (axes.size == 4) {
-                RadarCardinalLabel(axes[0], Modifier.align(Alignment.TopCenter))
-                RadarCardinalLabel(axes[1], Modifier.align(Alignment.CenterEnd))
-                RadarCardinalLabel(axes[2], Modifier.align(Alignment.BottomCenter))
-                RadarCardinalLabel(axes[3], Modifier.align(Alignment.CenterStart))
-            }
-        }
-    }
-}
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (isFourAxis) 64.dp else 32.dp,
+                        vertical = if (isFourAxis) 40.dp else 32.dp
+                    )
+            ) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = size.minDimension / 2f
+                val rings = 4
 
-@Composable
-private fun RadarCanvas(
-    axes: List<RadarAxisPoint>,
-    maxPotential: Double,
-    count: Int,
-    animProgress: Float,
-    canvasModifier: Modifier
-) {
-    val obtainedMags = axes.map { a ->
-        val target = (a.obtained / maxPotential).coerceIn(0.0, 1.0).toFloat()
-        animateFloatAsState(
-            targetValue = target,
-            animationSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 400f),
-            label = "radar_obtained_${a.label}"
-        )
-    }
-    val potentialMags = axes.map { a ->
-        val target = (a.potential / maxPotential).coerceIn(0.0, 1.0).toFloat()
-        animateFloatAsState(
-            targetValue = target,
-            animationSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 400f),
-            label = "radar_potential_${a.label}"
-        )
-    }
-    val obtainedValues = obtainedMags.map { it.value }
-    val potentialValues = potentialMags.map { it.value }
+                // Concentric guide polygons
+                for (r in 1..rings) {
+                    val frac = r / rings.toFloat()
+                    val poly = Path()
+                    for (i in 0 until count) {
+                        val angle = (-PI / 2.0) + (2.0 * PI * i / count)
+                        val pt = Offset(
+                            center.x + (radius * frac * cos(angle)).toFloat(),
+                            center.y + (radius * frac * sin(angle)).toFloat()
+                        )
+                        if (i == 0) poly.moveTo(pt.x, pt.y) else poly.lineTo(pt.x, pt.y)
+                    }
+                    poly.close()
+                    drawPath(
+                        path = poly,
+                        color = AccendPalette.BorderSubtle.copy(alpha = if (r == rings) 0.9f else 0.55f),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
 
-    Canvas(modifier = canvasModifier) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension / 2f
-        val rings = 4
-        val minFrac = 0.06f
+                // Spokes
+                for (i in 0 until count) {
+                    val angle = (-PI / 2.0) + (2.0 * PI * i / count)
+                    val end = Offset(
+                        center.x + (radius * cos(angle)).toFloat(),
+                        center.y + (radius * sin(angle)).toFloat()
+                    )
+                    drawLine(
+                        color = AccendPalette.BorderSubtle.copy(alpha = 0.6f),
+                        start = center,
+                        end = end,
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
 
-        // Concentric guide polygons
-        for (r in 1..rings) {
-            val frac = r / rings.toFloat()
-            val poly = Path()
-            for (i in 0 until count) {
-                val angle = (-PI / 2.0) + (2.0 * PI * i / count)
-                val pt = Offset(
-                    center.x + (radius * frac * cos(angle)).toFloat(),
-                    center.y + (radius * frac * sin(angle)).toFloat()
+                // Potential polygon (shadow layer drawn first, no bright vertices)
+                val potentialPath = Path()
+                for (i in 0 until count) {
+                    val angle = (-PI / 2.0) + (2.0 * PI * i / count)
+                    val mag = animatedPotential[i] * introProgress
+                    val pt = Offset(
+                        center.x + (radius * mag * cos(angle)).toFloat(),
+                        center.y + (radius * mag * sin(angle)).toFloat()
+                    )
+                    if (i == 0) potentialPath.moveTo(pt.x, pt.y) else potentialPath.lineTo(pt.x, pt.y)
+                }
+                potentialPath.close()
+
+                drawPath(
+                    path = potentialPath,
+                    color = Color.White.copy(alpha = 0.07f)
                 )
-                if (i == 0) poly.moveTo(pt.x, pt.y) else poly.lineTo(pt.x, pt.y)
+                drawPath(
+                    path = potentialPath,
+                    color = Color.White.copy(alpha = 0.35f),
+                    style = Stroke(
+                        width = 1.25.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                    )
+                )
+
+                // Obtained polygon (drawn on top)
+                val dataPath = Path()
+                val vertexPoints = mutableListOf<Offset>()
+                for (i in 0 until count) {
+                    val angle = (-PI / 2.0) + (2.0 * PI * i / count)
+                    val mag = animatedObtained[i] * introProgress
+                    val pt = Offset(
+                        center.x + (radius * mag * cos(angle)).toFloat(),
+                        center.y + (radius * mag * sin(angle)).toFloat()
+                    )
+                    vertexPoints += pt
+                    if (i == 0) dataPath.moveTo(pt.x, pt.y) else dataPath.lineTo(pt.x, pt.y)
+                }
+                dataPath.close()
+
+                drawPath(
+                    path = dataPath,
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)),
+                        center = center,
+                        radius = radius
+                    )
+                )
+                // Soft outer glow stroke
+                drawPath(
+                    path = dataPath,
+                    color = Color.White.copy(alpha = 0.22f),
+                    style = Stroke(width = 6.dp.toPx())
+                )
+                drawPath(
+                    path = dataPath,
+                    color = AccendPalette.AccentWhite,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+
+                // Vertex nodes
+                vertexPoints.forEach { pt ->
+                    drawCircle(color = AccendPalette.AccentWhite, radius = 4.dp.toPx(), center = pt)
+                    drawCircle(color = AccendPalette.BgBase, radius = 1.8.dp.toPx(), center = pt)
+                }
             }
-            poly.close()
-            drawPath(
-                path = poly,
-                color = AccendPalette.BorderSubtle.copy(alpha = if (r == rings) 0.9f else 0.55f),
-                style = Stroke(width = 1.dp.toPx())
-            )
-        }
 
-        // Spokes
-        for (i in 0 until count) {
-            val angle = (-PI / 2.0) + (2.0 * PI * i / count)
-            val end = Offset(
-                center.x + (radius * cos(angle)).toFloat(),
-                center.y + (radius * sin(angle)).toFloat()
-            )
-            drawLine(
-                color = AccendPalette.BorderSubtle.copy(alpha = 0.6f),
-                start = center,
-                end = end,
-                strokeWidth = 1.dp.toPx()
-            )
-        }
-
-        // Potential shadow: faint fill + low-alpha dashed outline, no bright vertices.
-        val potentialPath = Path()
-        for (i in 0 until count) {
-            val angle = (-PI / 2.0) + (2.0 * PI * i / count)
-            val mag = potentialValues[i].coerceAtLeast(minFrac) * animProgress
-            val pt = Offset(
-                center.x + (radius * mag * cos(angle)).toFloat(),
-                center.y + (radius * mag * sin(angle)).toFloat()
-            )
-            if (i == 0) potentialPath.moveTo(pt.x, pt.y) else potentialPath.lineTo(pt.x, pt.y)
-        }
-        potentialPath.close()
-        drawPath(path = potentialPath, color = Color.White.copy(alpha = 0.06f))
-        drawPath(
-            path = potentialPath,
-            color = Color.White.copy(alpha = 0.35f),
-            style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.DashEffect(floatArrayOf(8f.toPx(), 6f.toPx()), 0f))
-        )
-
-        // Obtained polygon on top (same look as before).
-        val dataPath = Path()
-        val vertexPoints = mutableListOf<Offset>()
-        for (i in 0 until count) {
-            val angle = (-PI / 2.0) + (2.0 * PI * i / count)
-            val mag = obtainedValues[i].coerceAtLeast(minFrac) * animProgress
-            val pt = Offset(
-                center.x + (radius * mag * cos(angle)).toFloat(),
-                center.y + (radius * mag * sin(angle)).toFloat()
-            )
-            vertexPoints += pt
-            if (i == 0) dataPath.moveTo(pt.x, pt.y) else dataPath.lineTo(pt.x, pt.y)
-        }
-        dataPath.close()
-
-        drawPath(
-            path = dataPath,
-            brush = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)),
-                center = center,
-                radius = radius
-            )
-        )
-        drawPath(
-            path = dataPath,
-            color = Color.White.copy(alpha = 0.22f),
-            style = Stroke(width = 6.dp.toPx())
-        )
-        drawPath(
-            path = dataPath,
-            color = AccendPalette.AccentWhite,
-            style = Stroke(width = 2.dp.toPx())
-        )
-
-        // Vertex nodes
-        vertexPoints.forEach { pt ->
-            drawCircle(color = AccendPalette.AccentWhite, radius = 4.dp.toPx(), center = pt)
-            drawCircle(color = AccendPalette.BgBase, radius = 1.8.dp.toPx(), center = pt)
+            // Top / Bottom / Left / Right cardinal labels when showing 4 axes
+            if (isFourAxis) {
+                RadarCardinalLabel(axes[0], compact = false, modifier = Modifier.align(Alignment.TopCenter))
+                RadarCardinalLabel(axes[1], compact = true, modifier = Modifier.align(Alignment.CenterEnd))
+                RadarCardinalLabel(axes[2], compact = false, modifier = Modifier.align(Alignment.BottomCenter))
+                RadarCardinalLabel(axes[3], compact = true, modifier = Modifier.align(Alignment.CenterStart))
+            }
         }
     }
 }
 
 @Composable
-private fun RadarCardinalLabel(axis: RadarAxisPoint, modifier: Modifier = Modifier) {
+private fun RadarCardinalLabel(
+    axis: RadarAxisPoint,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val animObtained by animateIntAsState(
+        targetValue = axis.obtained.roundToInt(),
+        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+        label = "radar_cardinal_obt_${axis.label}"
+    )
+    val animPotential by animateIntAsState(
+        targetValue = axis.potential.roundToInt(),
+        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+        label = "radar_cardinal_pot_${axis.label}"
+    )
+
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = axis.label,
             style = MaterialTheme.typography.labelSmall,
             color = AccendPalette.TextMuted
         )
-        Row(verticalAlignment = Alignment.Bottom) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = AccendPalette.AccentWhite, fontWeight = FontWeight.Bold)) {
+                    append(Format.number(animObtained))
+                }
+                withStyle(SpanStyle(color = AccendPalette.TextMuted, fontWeight = FontWeight.Medium)) {
+                    append(" / ${Format.number(animPotential)}")
+                    if (!compact) append(" PTS")
+                }
+            },
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = if (compact) 10.sp else 11.sp
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+        if (compact) {
             Text(
-                text = axis.obtained.toInt(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = AccendPalette.AccentWhite
-            )
-            Text(
-                text = " / ${axis.potential.toInt()} PTS",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                text = "PTS",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontSize = 9.sp
+                ),
                 color = AccendPalette.TextMuted
             )
         }

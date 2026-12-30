@@ -457,65 +457,81 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         val startWindow = today.minusDays(daysWindow - 1).let { if (it < joined) joined else it }
         val datesWindow = AccendDate.dateRange(startWindow, today)
 
-        // 1. Muscle Radar (selected range per PRD §6.3). Potential comes from the plan
-        // so a never-completed exercise still has a possible value.
-        val radarStart = startWindow.toIsoString()
-        val exGroupById = b.exercises.associate { it.id to it.muscleGroup }
-        val volByGroup = mutableMapOf<MuscleGroup, Double>()
-        b.exLogs.filter { it.done && it.date >= radarStart }.forEach { log ->
-            val grp = exGroupById[log.exerciseId] ?: return@forEach
-            if (grp != MuscleGroup.RECOVERY) {
-                volByGroup[grp] = (volByGroup[grp] ?: 0.0) + log.volumeSnapshot
-            }
-        }
-        // Planned volume per exercise per window date, then bump up to a done log when
-        // the user leveled up so obtained never exceeds potential.
+        // 1. Muscle Radar (obtained vs total possible in the selected range window, including today)
+        val windowStartIso = startWindow.toIsoString()
+        val todayIso = today.toIsoString()
+        val doneLogsInWindow = b.exLogs.filter { it.done && it.date >= windowStartIso && it.date <= todayIso }
+        val doneLogByKey = doneLogsInWindow.associateBy { it.date to it.exerciseId }
+        val obtainedByGroup = mutableMapOf<MuscleGroup, Double>()
         val potentialByGroup = mutableMapOf<MuscleGroup, Double>()
-        datesWindow.forEach { d ->
+        val countedLogKeys = mutableSetOf<Pair<String, Long>>()
+
+        for (d in datesWindow) {
             val iso = d.toIsoString()
-            val planByExercise = mutableMapOf<Long, Double>()
-            b.exercises.forEach { ex ->
-                if (ex.isActiveOn(iso) && ex.dayOfWeek == d.weekdaySundayOne &&
-                    ex.muscleGroup != MuscleGroup.RECOVERY
-                ) {
-                    planByExercise[ex.id] = VolumeCalculator.computeVolume(ex.sets, ex.targetReps, ex.unit)
-                }
-            }
-            val loggedIds = mutableSetOf<Long>()
-            b.exLogs.filter { it.done && it.date == iso }.forEach { log ->
-                val grp = exGroupById[log.exerciseId] ?: return@forEach
-                if (grp == MuscleGroup.RECOVERY) return@forEach
-                val plan = planByExercise[log.exerciseId] ?: 0.0
-                potentialByGroup[grp] = (potentialByGroup[grp] ?: 0.0) + max(plan, log.volumeSnapshot)
-                loggedIds.add(log.exerciseId)
-            }
-            planByExercise.forEach { (exerciseId, plan) ->
-                if (exerciseId in loggedIds) return@forEach
-                val grp = exGroupById[exerciseId] ?: return@forEach
-                if (grp != MuscleGroup.RECOVERY) {
-                    potentialByGroup[grp] = (potentialByGroup[grp] ?: 0.0) + plan
+            val dow = d.weekdaySundayOne
+            for (ex in b.exercises) {
+                if (ex.muscleGroup == MuscleGroup.RECOVERY) continue
+                if (ex.dayOfWeek != dow || !ex.isActiveOn(iso)) continue
+                val planVol = VolumeCalculator.computeVolume(ex.sets, ex.targetReps, ex.unit)
+                val key = iso to ex.id
+                val doneLog = doneLogByKey[key]
+                val obtainedVol = doneLog?.volumeSnapshot ?: 0.0
+                val effectivePotential = max(planVol, obtainedVol)
+                potentialByGroup[ex.muscleGroup] = (potentialByGroup[ex.muscleGroup] ?: 0.0) + effectivePotential
+                if (doneLog != null) {
+                    obtainedByGroup[ex.muscleGroup] = (obtainedByGroup[ex.muscleGroup] ?: 0.0) + obtainedVol
+                    countedLogKeys += key
                 }
             }
         }
+
+        // Preserve any done logs in the window whose exercise is no longer active on that date
+        // so obtained volume is kept and never exceeds potential.
+        val exGroupById = b.exercises.associate { it.id to it.muscleGroup }
+        for (log in doneLogsInWindow) {
+            val key = log.date to log.exerciseId
+            if (key in countedLogKeys) continue
+            val grp = exGroupById[log.exerciseId] ?: continue
+            if (grp == MuscleGroup.RECOVERY) continue
+            obtainedByGroup[grp] = (obtainedByGroup[grp] ?: 0.0) + log.volumeSnapshot
+            potentialByGroup[grp] = (potentialByGroup[grp] ?: 0.0) + log.volumeSnapshot
+        }
+
+        fun sumGroups(map: Map<MuscleGroup, Double>, vararg groups: MuscleGroup): Double =
+            groups.sumOf { map[it] ?: 0.0 }
+
         val radar9 = VolumeCalculator.radarGroups.map { g ->
-            RadarAxisPoint(g.shortLabel, volByGroup[g] ?: 0.0, potentialByGroup[g] ?: 0.0)
+            RadarAxisPoint(
+                label = g.shortLabel,
+                obtained = obtainedByGroup[g] ?: 0.0,
+                potential = potentialByGroup[g] ?: 0.0
+            )
         }
         // Executive 4-cardinal radar (CHEST/PUSH, BACK/PULL, LEGS, CORE) matching screen__2
-        val chestVol = (volByGroup[MuscleGroup.CHEST_PUSH] ?: 0.0) + (volByGroup[MuscleGroup.TRICEPS] ?: 0.0) + (volByGroup[MuscleGroup.SHOULDERS] ?: 0.0)
-        val backVol = (volByGroup[MuscleGroup.BACK_PULL] ?: 0.0) + (volByGroup[MuscleGroup.BICEPS] ?: 0.0) + (volByGroup[MuscleGroup.NECK] ?: 0.0)
-        val legsVol = volByGroup[MuscleGroup.LEGS] ?: 0.0
-        val coreVol = (volByGroup[MuscleGroup.CORE] ?: 0.0) + (volByGroup[MuscleGroup.FOREARMS] ?: 0.0)
-        val potentialChest = (potentialByGroup[MuscleGroup.CHEST_PUSH] ?: 0.0) + (potentialByGroup[MuscleGroup.TRICEPS] ?: 0.0) + (potentialByGroup[MuscleGroup.SHOULDERS] ?: 0.0)
-        val potentialBack = (potentialByGroup[MuscleGroup.BACK_PULL] ?: 0.0) + (potentialByGroup[MuscleGroup.BICEPS] ?: 0.0) + (potentialByGroup[MuscleGroup.NECK] ?: 0.0)
-        val potentialLegs = potentialByGroup[MuscleGroup.LEGS] ?: 0.0
-        val potentialCore = (potentialByGroup[MuscleGroup.CORE] ?: 0.0) + (potentialByGroup[MuscleGroup.FOREARMS] ?: 0.0)
         val radar4 = listOf(
-            RadarAxisPoint("CHEST", chestVol, potentialChest),
-            RadarAxisPoint("BACK", backVol, potentialBack),
-            RadarAxisPoint("LEGS", legsVol, potentialLegs),
-            RadarAxisPoint("CORE", coreVol, potentialCore)
+            RadarAxisPoint(
+                label = "CHEST",
+                obtained = sumGroups(obtainedByGroup, MuscleGroup.CHEST_PUSH, MuscleGroup.TRICEPS, MuscleGroup.SHOULDERS),
+                potential = sumGroups(potentialByGroup, MuscleGroup.CHEST_PUSH, MuscleGroup.TRICEPS, MuscleGroup.SHOULDERS)
+            ),
+            RadarAxisPoint(
+                label = "BACK",
+                obtained = sumGroups(obtainedByGroup, MuscleGroup.BACK_PULL, MuscleGroup.BICEPS, MuscleGroup.NECK),
+                potential = sumGroups(potentialByGroup, MuscleGroup.BACK_PULL, MuscleGroup.BICEPS, MuscleGroup.NECK)
+            ),
+            RadarAxisPoint(
+                label = "LEGS",
+                obtained = sumGroups(obtainedByGroup, MuscleGroup.LEGS),
+                potential = sumGroups(potentialByGroup, MuscleGroup.LEGS)
+            ),
+            RadarAxisPoint(
+                label = "CORE",
+                obtained = sumGroups(obtainedByGroup, MuscleGroup.CORE, MuscleGroup.FOREARMS),
+                potential = sumGroups(potentialByGroup, MuscleGroup.CORE, MuscleGroup.FOREARMS)
+            )
         )
-        val totalVolume = volByGroup.values.sum()
+        val totalObtained = obtainedByGroup.values.sum()
+        val totalPotential = potentialByGroup.values.sum()
         val peakGroup = radar9.maxByOrNull { it.obtained }?.takeIf { it.obtained > 0.0 }?.label ?: "—"
 
         // 2. Mind Score series
@@ -625,7 +641,8 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
             totalDataPoints = totalPoints,
             radarAxes9 = radar9,
             radarAxes4 = radar4,
-            totalVolume = totalVolume,
+            totalVolumeObtained = totalObtained,
+            totalVolumePotential = totalPotential,
             peakMuscleLabel = peakGroup,
             mindScoreSeries = mindPoints,
             mindScoreAvg = mindAvg,
