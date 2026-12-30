@@ -398,6 +398,7 @@ fun AccendBottomBar(
                 }
             }
         }
+        }
     }
 }
 
