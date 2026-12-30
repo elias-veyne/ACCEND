@@ -1,10 +1,15 @@
 package com.accend.app.ui.analysis
 
+import androidx.compose.animation.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,7 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToPx
 import androidx.compose.ui.unit.sp
 import com.accend.app.data.repo.DayDetailSnapshot
 import com.accend.app.ui.charts.ContributionGrid
@@ -69,20 +77,20 @@ import kotlin.math.roundToInt
 
 enum class AnalysisRange(val label: String, val days: Int) {
     D7("7D", 7),
-    D30("30D", 30),
-    D90("90D", 90),
+    D21("21D", 21),
+    D75("75D", 75),
     ALL("ALL", 365)
 }
 
 data class AnalysisUiState(
-    val selectedRange: AnalysisRange = AnalysisRange.D30,
+    val selectedRange: AnalysisRange = AnalysisRange.D21,
     val neuroResilience: Int = 0,
     val neuroDeltaPercent: Double = 0.0,
     val executionIndex: Int = 0,
     val totalDataPoints: Int = 0,
     val radarAxes9: List<RadarAxisPoint> = emptyList(),
     val radarAxes4: List<RadarAxisPoint> = emptyList(),
-    val totalVolume30d: Double = 0.0,
+    val totalVolume: Double = 0.0,
     val peakMuscleLabel: String = "—",
     val mindScoreSeries: List<LineChartPoint> = emptyList(),
     val mindScoreAvg: Double = 0.0,
@@ -118,14 +126,68 @@ fun AnalysisScreen(
         mutableIntStateOf((state.pagerBlocks.lastIndex).coerceAtLeast(0))
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // Header (matches screen__2__17fc4a60.png)
+    Column(modifier = modifier.fillMaxSize()) {
+        // Range selector pinned above the scrolling content.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val padding = 4.dp
+            val gap = 4.dp
+            val segmentWidth = (maxWidth - padding * 2 - gap * 3) / AnalysisRange.entries.size
+            val selectedIndex = state.selectedRange.ordinal
+            val indicatorX by animateDpAsState(
+                targetValue = padding + segmentWidth * selectedIndex + (segmentWidth - 48.dp) / 2,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
+                label = "analysis_range_indicator_x"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.bgBase)
+                    .border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(indicatorX.roundToPx(), 0) }
+                        .width(segmentWidth)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AccendPalette.AccentWhite)
+                )
+                AnalysisRange.entries.forEachIndexed { index, r ->
+                    val selected = state.selectedRange == r
+                    val alpha by animateFloatAsState(
+                        targetValue = if (selected) 1f else 0.72f,
+                        animationSpec = tween(180),
+                        label = "analysis_range_alpha_${r.label}"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onSelectRange(r) }
+                            .padding(vertical = 10.dp)
+                            .testTag("analysis_range_${r.label}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = r.label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (selected) AccendPalette.OnAccentWhite else c.textMuted.copy(alpha = alpha)
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Header (matches screen__2__17fc4a60.png)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -152,37 +214,6 @@ fun AnalysisScreen(
                 leadingDotColor = AccendPalette.AccentWhite,
                 contentColor = AccendPalette.AccentWhite
             )
-        }
-
-        // Range selector pill bar: 7D | 30D | 90D | ALL
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(c.surfaceCard)
-                .border(1.dp, c.borderSubtle, RoundedCornerShape(14.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            AnalysisRange.entries.forEach { r ->
-                val selected = state.selectedRange == r
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) AccendPalette.AccentWhite else c.surfaceCard)
-                        .clickable { onSelectRange(r) }
-                        .padding(vertical = 10.dp)
-                        .testTag("analysis_range_${r.label}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = r.label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (selected) AccendPalette.OnAccentWhite else c.textMuted
-                    )
-                }
-            }
         }
 
         // 2 KPI Cards side-by-side (NEURO-RESILIENCE & EXECUTION INDEX)
@@ -278,7 +309,12 @@ fun AnalysisScreen(
                         color = AccendPalette.AccentWhite
                     )
                     Text(
-                        text = "30-Day Aggregated Volume Balance",
+                        text = when (state.selectedRange) {
+                            AnalysisRange.D7 -> "7-Day Obtained vs Possible Volume"
+                            AnalysisRange.D21 -> "21-Day Obtained vs Possible Volume"
+                            AnalysisRange.D75 -> "75-Day Obtained vs Possible Volume"
+                            AnalysisRange.ALL -> "All-Time Obtained vs Possible Volume"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.textMuted
                     )
@@ -292,7 +328,7 @@ fun AnalysisScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            if (state.totalVolume30d <= 0.0) {
+            if (state.radarAxes9.all { it.potential <= 0.0 }) {
                 ChartEmptyPlaceholder("Complete workouts to see your muscle volume balance.")
             } else {
                 MuscleRadarChart(axes = if (showFullNineAxes) state.radarAxes9 else state.radarAxes4)
@@ -315,7 +351,7 @@ fun AnalysisScreen(
                                 ) {
                                     Text(axis.label, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                                     Text(
-                                        Format.number(axis.rawVolume.roundToInt()),
+                                        text = "${Format.number(axis.obtained.roundToInt())} / ${Format.number(axis.potential.roundToInt())} PTS",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = c.textPrimary
                                     )
@@ -333,7 +369,7 @@ fun AnalysisScreen(
                     ) {
                         Text("CURRENT LOAD WAVE · PEAK ${state.peakMuscleLabel}", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                         Text(
-                            text = "${Format.number(state.totalVolume30d.roundToInt())} PTS",
+                            text = "${Format.number(state.totalVolume.roundToInt())} PTS",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = AccendPalette.AccentWhite
                         )
@@ -648,6 +684,7 @@ fun AnalysisScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+        }
     }
 
     // Read-only Day Detail Modal Bottom Sheet (§6.10)

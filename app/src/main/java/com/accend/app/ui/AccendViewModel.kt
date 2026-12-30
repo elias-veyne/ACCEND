@@ -94,7 +94,7 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
     private val _today = MutableStateFlow(AccendDate.today())
     val today: StateFlow<AccendDate> = _today
 
-    private val _selectedRange = MutableStateFlow(AnalysisRange.D30)
+    private val _selectedRange = MutableStateFlow(AnalysisRange.D21)
     private val _selectedDayDetail = MutableStateFlow<Pair<Int, DayDetailSnapshot>?>(null)
 
     private val _pendingDeleteTx = MutableStateFlow<Pair<MoneyTransactionEntity, Int>?>(null)
@@ -457,8 +457,9 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
         val startWindow = today.minusDays(daysWindow - 1).let { if (it < joined) joined else it }
         val datesWindow = AccendDate.dateRange(startWindow, today)
 
-        // 1. Muscle Radar (last 30 days per PRD §6.3)
-        val radarStart = today.minusDays(29).toIsoString()
+        // 1. Muscle Radar (selected range per PRD §6.3). Potential comes from the plan
+        // so a never-completed exercise still has a possible value.
+        val radarStart = startWindow.toIsoString()
         val exGroupById = b.exercises.associate { it.id to it.muscleGroup }
         val volByGroup = mutableMapOf<MuscleGroup, Double>()
         b.exLogs.filter { it.done && it.date >= radarStart }.forEach { log ->
@@ -467,30 +468,57 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
                 volByGroup[grp] = (volByGroup[grp] ?: 0.0) + log.volumeSnapshot
             }
         }
-        // Normalize each radar against its own strongest axis, floored so a single
-        // small session never looks like a full 100% spike.
-        val raw9 = VolumeCalculator.radarGroups.map { g -> g.shortLabel to (volByGroup[g] ?: 0.0) }
-        val max9 = raw9.maxOfOrNull { it.second } ?: 0.0
-        val radar9 = raw9.map { (label, v) ->
-            RadarAxisPoint(label, VolumeCalculator.radarNormalize(v, max9), v)
+        // Planned volume per exercise per window date, then bump up to a done log when
+        // the user leveled up so obtained never exceeds potential.
+        val doneKeys = b.exLogs.filter { it.done && it.date >= radarStart }
+            .associateTo(mutableSetOf()) { it.exerciseId to it.date }
+        val potentialByGroup = mutableMapOf<MuscleGroup, Double>()
+        datesWindow.forEach { d ->
+            val iso = d.toIsoString()
+            val planByExercise = mutableMapOf<Long, Double>()
+            b.exercises.forEach { ex ->
+                if (ex.isActiveOn(iso) && ex.dayOfWeek == d.weekdaySundayOne &&
+                    ex.muscleGroup != MuscleGroup.RECOVERY
+                ) {
+                    planByExercise[ex.id] = VolumeCalculator.computeVolume(ex.sets, ex.targetReps, ex.unit)
+                }
+            }
+            val loggedIds = mutableSetOf<Long>()
+            b.exLogs.filter { it.done && it.date == iso }.forEach { log ->
+                val grp = exGroupById[log.exerciseId] ?: return@forEach
+                if (grp == MuscleGroup.RECOVERY) return@forEach
+                val plan = planByExercise[log.exerciseId] ?: 0.0
+                potentialByGroup[grp] = (potentialByGroup[grp] ?: 0.0) + max(plan, log.volumeSnapshot)
+                loggedIds.add(log.exerciseId)
+            }
+            planByExercise.forEach { (exerciseId, plan) ->
+                if (exerciseId in loggedIds) return@forEach
+                val grp = exGroupById[exerciseId] ?: return@forEach
+                if (grp != MuscleGroup.RECOVERY) {
+                    potentialByGroup[grp] = (potentialByGroup[grp] ?: 0.0) + plan
+                }
+            }
+        }
+        val radar9 = VolumeCalculator.radarGroups.map { g ->
+            RadarAxisPoint(g.shortLabel, volByGroup[g] ?: 0.0, potentialByGroup[g] ?: 0.0)
         }
         // Executive 4-cardinal radar (CHEST/PUSH, BACK/PULL, LEGS, CORE) matching screen__2
         val chestVol = (volByGroup[MuscleGroup.CHEST_PUSH] ?: 0.0) + (volByGroup[MuscleGroup.TRICEPS] ?: 0.0) + (volByGroup[MuscleGroup.SHOULDERS] ?: 0.0)
         val backVol = (volByGroup[MuscleGroup.BACK_PULL] ?: 0.0) + (volByGroup[MuscleGroup.BICEPS] ?: 0.0) + (volByGroup[MuscleGroup.NECK] ?: 0.0)
         val legsVol = volByGroup[MuscleGroup.LEGS] ?: 0.0
         val coreVol = (volByGroup[MuscleGroup.CORE] ?: 0.0) + (volByGroup[MuscleGroup.FOREARMS] ?: 0.0)
-        val raw4 = listOf(
-            "CHEST" to chestVol,
-            "BACK" to backVol,
-            "LEGS" to legsVol,
-            "CORE" to coreVol
+        val potentialChest = (potentialByGroup[MuscleGroup.CHEST_PUSH] ?: 0.0) + (potentialByGroup[MuscleGroup.TRICEPS] ?: 0.0) + (potentialByGroup[MuscleGroup.SHOULDERS] ?: 0.0)
+        val potentialBack = (potentialByGroup[MuscleGroup.BACK_PULL] ?: 0.0) + (potentialByGroup[MuscleGroup.BICEPS] ?: 0.0) + (potentialByGroup[MuscleGroup.NECK] ?: 0.0)
+        val potentialLegs = potentialByGroup[MuscleGroup.LEGS] ?: 0.0
+        val potentialCore = (potentialByGroup[MuscleGroup.CORE] ?: 0.0) + (potentialByGroup[MuscleGroup.FOREARMS] ?: 0.0)
+        val radar4 = listOf(
+            RadarAxisPoint("CHEST", chestVol, potentialChest),
+            RadarAxisPoint("BACK", backVol, potentialBack),
+            RadarAxisPoint("LEGS", legsVol, potentialLegs),
+            RadarAxisPoint("CORE", coreVol, potentialCore)
         )
-        val max4 = raw4.maxOfOrNull { it.second } ?: 0.0
-        val radar4 = raw4.map { (label, v) ->
-            RadarAxisPoint(label, VolumeCalculator.radarNormalize(v, max4), v)
-        }
-        val totalVol30 = volByGroup.values.sum()
-        val peakGroup = radar9.maxByOrNull { it.rawVolume }?.takeIf { it.rawVolume > 0.0 }?.label ?: "—"
+        val totalVolume = volByGroup.values.sum()
+        val peakGroup = radar9.maxByOrNull { it.obtained }?.takeIf { it.obtained > 0.0 }?.label ?: "—"
 
         // 2. Mind Score series
         val medByDate = b.meditations.groupBy { it.date }.mapValues { it.value.sumOf { m -> m.minutes } }
@@ -599,7 +627,7 @@ class AccendViewModel(application: Application) : AndroidViewModel(application) 
             totalDataPoints = totalPoints,
             radarAxes9 = radar9,
             radarAxes4 = radar4,
-            totalVolume30d = totalVol30,
+            totalVolume = totalVolume,
             peakMuscleLabel = peakGroup,
             mindScoreSeries = mindPoints,
             mindScoreAvg = mindAvg,

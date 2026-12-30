@@ -19,7 +19,6 @@ import com.accend.app.util.AccendDate
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 object MeditationLadder {
     private val minutesByWeek = intArrayOf(1, 2, 3, 5, 7, 10, 12, 15, 17, 20)
@@ -35,13 +34,6 @@ object MeditationLadder {
 }
 
 object VolumeCalculator {
-    /** Minimum radar axis scale so a single small session never looks like a full spike. */
-    const val RADAR_MIN_SCALE = 300.0
-
-    fun radarNormalize(value: Double, axisMax: Double): Float =
-        if (value <= 0.0) 0f
-        else sqrt(value / max(axisMax, RADAR_MIN_SCALE)).toFloat().coerceIn(0f, 1f)
-
     fun unitWeight(unit: TargetUnit): Double = when (unit) {
         TargetUnit.REPS -> 1.0
         TargetUnit.SECONDS -> 0.5
