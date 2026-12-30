@@ -65,7 +65,7 @@ import kotlinx.coroutines.withContext
 private val TabSlideSpring = spring<IntOffset>(
     dampingRatio = 0.9f,
     stiffness = 380f,
-    visibilityThreshold = IntOffset.VisibilityThreshold
+    visibilityThreshold = IntOffset(1, 1)
 )
 
 object Routes {
